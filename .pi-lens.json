@@ -1,0 +1,3 @@
+{
+  "ignore": ["**/.lake/**", "lean/.lake/**", "**/target/**", "**/proofs/**"]
+}

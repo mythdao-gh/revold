@@ -1,0 +1,9 @@
+[package]
+name = "revold-compiler"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Production (untrusted, hax-checked) passes of the revold WASM-to-circuit compiler"
+
+[dependencies]
+hax-lib.workspace = true

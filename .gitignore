@@ -1,0 +1,4 @@
+.lake/
+target/
+.DS_Store
+rust/**/proofs/
