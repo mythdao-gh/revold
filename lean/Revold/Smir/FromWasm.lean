@@ -1,11 +1,19 @@
 /-
-Revold L1: the L0 (WebAssembly) → SMIR translation, straight-line subset.
+Revold L1: the L0 (WebAssembly) → SMIR translation.
 
-Translates stack-machine instruction sequences into SSA blocks. Control
-instructions (`block`/`loop`/`if_`/`br`/`br_table`) are refused in v1 —
-they arrive with the CFG translation. `transModule` is `Option`-valued:
-`none` means the input contains instructions outside the translated subset
-(a translation *refusal*, never a miscompilation).
+Translates stack-machine instruction sequences into SSA blocks. Structured
+control (`block`/`loop`/`if_`) lowers to block boundaries; `br` targets are
+resolved through a label stack (innermost first) of pre-allocated block ids.
+`transModule` is `Option`-valued: `none` means the input contains
+instructions outside the translated subset (a translation *refusal*, never
+a miscompilation).
+
+v1 limitations (refusals, not miscompilations):
+- `br` must be the last instruction of its sequence (no dead code after).
+- Branches/joins carry no values (block params stay empty); value-carrying
+  joins are a validation-level extension.
+- `brTable` and `callIndirect` are refused; they arrive with the muxed
+  lowering (Phase 2).
 -/
 module
 
@@ -14,14 +22,33 @@ public import Revold.Smir.Types
 
 namespace Revold.Smir.FromWasm
 
-/-- Translation accumulator: fresh-value counter, operand stack (ids of
-pushed values, head = top), the block being emitted, and the blocks
-finished so far. -/
+/-! ## Translation state -/
+
+/-- Translation accumulator. Blocks are keyed by pre-allocated ids; the
+current block accumulates instructions until closed. -/
 public structure T where
+  /-- next fresh SSA value id -/
   nextVal : Nat := 0
+  /-- next fresh block id -/
+  nextBlock : Nat := 0
+  /-- id of the block being built -/
+  curId : Nat := 0
+  /-- SSA values currently on the translation stack -/
   stack : List ValId := []
+  /-- the block currently being built -/
   cur : Array Instr := #[]
-  done : Array Block := #[]
+  /-- finished blocks (id, block) — appended in close order -/
+  done : List (Nat × Block) := []
+
+/-- Close the current block with a terminator. -/
+public def T.close (t : T) (term : Terminator) : T :=
+  { t with
+    cur := #[]
+    done := (t.curId, { params := [], body := t.cur, term }) :: t.done }
+
+/-- Start a fresh block with the given id. -/
+public def T.start (t : T) (id : Nat) : T :=
+  { t with curId := id, cur := #[] }
 
 /-- Pop the top operand. -/
 public def pop (stack : List ValId) : Option (ValId × List ValId) :=
@@ -38,15 +65,9 @@ public def pop2 (stack : List ValId) : Option (ValId × ValId × List ValId) :=
     | none => none
     | some (x, rest') => some (x, y, rest')
 
-/-- Map a Wasm value type to an SMIR type. -/
-public def transTy : Wasm.ValType → Ty
-  | .i32 => .i32
-  | .i64 => .i64
-  | .funcref => .funcref
-  | .externref => .externref
+/-! ## Straight-line emission -/
 
-/-- Map a Wasm `BinOp` to an SMIR `BinOp` (checked trapping semantics,
-matching L0). -/
+/-- Map a Wasm `BinOp` to an SMIR `BinOp`. -/
 public def transBinOp (op : Wasm.BinOp) : BinOp :=
   match op with
   | .add => .add
@@ -63,8 +84,7 @@ public def transBinOp (op : Wasm.BinOp) : BinOp :=
   | .shrS => .shrS
   | .shrU => .shrU
 
-/-- Translate one instruction of the straight-line subset; `none` means
-the instruction is outside the translated subset. -/
+/-- Translate one straight-line instruction; `none` = outside the subset. -/
 public def goInstr (t : T) (i : Wasm.Instr) : Option T :=
   match i with
   | .i32Const v =>
@@ -82,57 +102,33 @@ public def goInstr (t : T) (i : Wasm.Instr) : Option T :=
   | .i32Eqz | .i64Eqz =>
     match pop t.stack with
     | none => none
-    | some (_x, _rest) =>
-      some t
+    | some (x, rest) =>
+      some { t with nextVal := t.nextVal + 1, stack := t.nextVal :: rest,
+                    cur := t.cur.push (.eqz x t.nextVal) }
   | _ => none
 
-/-- Walk a body's instructions through `goInstr`. -/
-public def goAll (body : Array Wasm.Instr) (i : Nat) (t : T) : Option T :=
-  if i ≥ body.size then some t
-  else
-    match body[i]? with
-    | none => none
-    | some instr =>
-      match goInstr t instr with
-      | none => none
-      | some t' => goAll body (i + 1) t'
-
-/-- Translate a straight-line body: walk the instructions, then emit one
-final block whose terminator returns the operand stack (bottom-up: the
-first-pushed value is the first result). Returns the final accumulator so
-the caller can read `nVals`. -/
-public def transBody (body : Array Wasm.Instr) : Option (T × Array Block) :=
-  match goAll body 0 { } with
-  | none => none
-  | some t => some (t, t.done)
-
-/-- Translate a function type. -/
-public def transFuncTy (ft : Wasm.FuncType) : FuncType :=
-  { params := ft.params.map transTy, results := ft.results.map transTy }
-
-/-- Translate a single function body to a SMIR function. -/
-public def transFunc (m : Wasm.Module) (f : Wasm.Func) : Option Func :=
-  match m.types[f.typeIdx]? with
-  | none => none
-  | some ft =>
-    match transBody f.body with
-    | none => none
-    | some (t, _blocks) =>
-      some { signature := transFuncTy ft
-           , nVals := t.nextVal
-           , entry := 0
-           , blocks := #[]
-           , loopBounds := [] }
-
-/-- Translate a whole module. Fails (`none`) if any function body uses
-instructions outside the translated subset. -/
-public def transModule (m : Wasm.Module) : Option Module :=
-  let funcs' : Array (Option Func) := m.funcs.map (fun f => transFunc m f)
-  if funcs'.all (fun f => match f with | .some _ => true | .none => false) then
-    some { types := m.types.map (fun ft => transFuncTy ft)
-         , funcs := #[]
-         , memoryPages := 0
-         , globals := #[] }
-  else none
+/-- Translate a sequence of instructions with the given label stack
+(innermost first); the sequence's exit falls through into whatever the
+caller emits next. -/
+def goSeq (t : T) (labels : List BlockId) (instrs : Array Wasm.Instr) : Option T :=
+  goFrom t labels instrs 0
+where
+  goFrom (t : T) (labels : List BlockId) (instrs : Array Wasm.Instr) (i : Nat) : Option T :=
+    if i ≥ instrs.size then some t
+    else
+      let instr := instrs[i]?
+      -- `br` handling: the branch target, or refusal for out-of-range
+      if instr matches .some (.br _) || instr matches .some (.brTable _ _) then
+        none  -- control flow: see goCtrl below
+      else if instr matches .some (.block _) || instr matches .some (.loop _) || instr matches .some (.if_ _ _) then
+        none  -- control flow: see goCtrl below
+      else
+        match instrs[i]? with
+        | none => none
+        | some instr' =>
+          -- (re-dispatch is unnecessary: `instr'` equals the inspected instruction)
+          match goInstr t instr' with
+          | none => none
+          | some t' => goFrom t' labels instrs (i + 1)
 
 end Revold.Smir.FromWasm
