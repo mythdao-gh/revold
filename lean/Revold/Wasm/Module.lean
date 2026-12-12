@@ -1,0 +1,59 @@
+/-
+Revold L0: modules — the static, validated artifact.
+
+A module is self-contained in v1: no imports/exports, matching
+spec/wasm-subset.md. Runtime instances (`ModuleInst`) live in State.lean;
+instantiation converts the static module into a runtime instance.
+-/
+module
+
+public import Revold.Wasm.Values
+public import Revold.Wasm.Instr
+
+set_option autoImplicit false
+
+namespace Revold.Wasm
+
+/-- Function types: argument and result lists. -/
+public structure FuncType where
+  params : List ValType
+  results : List ValType
+deriving DecidableEq, Repr, Inhabited
+
+/-- Memory limits: minimum and optional maximum, in 64 KiB pages. -/
+public structure Limits where
+  min : Nat
+  max : Option Nat
+deriving DecidableEq, Repr, Inhabited
+
+/-- A table of function references, for `call_indirect`. -/
+public structure TableType where
+  limits : Limits
+  elemType : ValType  -- `funcref` in v1; typechecked at validation
+deriving DecidableEq, Repr, Inhabited
+
+/-- A static function: type index plus structured body. -/
+public structure Func where
+  typeIdx : Nat
+  body : Array Instr
+deriving Repr, Inhabited
+
+/-- A static global: value plus mutability. -/
+public structure Global where
+  value : Value
+  mutable : Bool
+deriving Repr, Inhabited
+
+/-- The static module: sections as arrays; a v1 module has exactly one
+memory. -/
+public structure Module where
+  types : Array FuncType
+  funcs : Array Func
+  /-- table element segments: function indices, parallel to `tables` -/
+  tables : Array TableType
+  elems : Array (Array Nat)
+  memory : Limits
+  globals : Array Global
+deriving Repr
+
+end Revold.Wasm

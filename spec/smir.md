@@ -1,0 +1,107 @@
+# SMIR — Shared Module IR (SPEC v0.1)
+
+L1 in the revold IR ladder. A typed SSA module IR modeled on Volar IR /
+Cranelift's shape: **blocks with parameters, not phis**.
+
+Trust status: **trusted** (same tier as L0). The Rust decoder that produces
+SMIR from real `.wasm` is untrusted and proven equivalent to the Lean L0→L1
+translation via Hax (Phase 1 deliverable).
+
+Source of truth: `lean/Revold/Smir/Types.lean` (definition) and
+`lean/Revold/Smir/Exec.lean` (evaluator).
+
+## Compartments
+
+The `Revold.Smir` namespace imports nothing from `Revold.Wasm`. The L0→L1
+translation lives in `Revold.Smir.FromWasm` (planned) and is the only module
+allowed to name both vocabularies.
+
+## Vocabulary
+
+### Identifiers
+
+- `ValId`   — SSA value; a function's values are `0 ..< nVals`
+- `BlockId` — index into `Func.blocks`
+- `FuncId`  — index into `Module.funcs`
+- `TypeId`  — index into `Module.types`
+
+### Types
+
+`Ty = i32 | i64 | funcref | externref` — the L0 scope, minus nothing.
+No floats, no SIMD, ever (they cannot enter at L0, so no layer needs them).
+
+`FuncType` = `params : List Ty`, `results : List Ty`.
+
+### Instructions (`Instr`, pure)
+
+| constructor | meaning |
+|---|---|
+| `const32 v dst` | bind `dst := v` |
+| `const64 v dst` | bind `dst := v` |
+| `bin op x y dst` | `dst := op(x, y)`; trapping ops see below |
+| `eqz x dst` | `dst := (x == 0) as i32` |
+| `load off addr dst` | `dst := u32le(mem[addr+off..])`, traps OOB |
+| `store off addr src` | `mem[addr+off..] := u32le(src)`, traps OOB |
+
+`BinOp` covers add/sub/mul, `divS/divU/remS/remU` **with a `check : Bool`
+flag** (`true` = WASM trapping semantics; `false` = wrapping hardware
+semantics, kept for circuit lowering where division-by-zero must not trap),
+and bitwise/shift ops.
+
+### Terminators (`Terminator`, one per block)
+
+| constructor | meaning |
+|---|---|
+| `jmp target args` | jump, passing block parameters |
+| `brIf cond target args elseT elseArgs` | conditional branch |
+| `switch scrutinee targets default args` | multi-way branch on value |
+| `call f fnArgs dsts cont contArgs` | direct call; results bound to `dsts`; continue at `cont` |
+| `callIndirect ty fn fnArgs dsts cont contArgs` | indirect call; `fn` holds the function index (table lookup inlined by translation); type check is a validation property |
+| `ret vals` | return from function |
+
+### Structure
+
+- `Block` = `params : List Ty`, `body : Array Instr`, `term : Terminator`
+- `Func` = `signature`, `nVals`, `entry : BlockId`, `blocks : Array Block`,
+  `loopBounds : List (BlockId × Nat)`
+- `Module` = `types`, `funcs`, `memoryPages : Nat`, `globals`
+
+## Semantics (evaluator, `Exec.lean`)
+
+- State: `St = ⟨env : Array Value, mem : ByteArray⟩`. Block parameters are
+  bound positionally into `env` at entry; SSA values are never reassigned.
+- Calls: no shared operand stack. The callee runs with its own environment;
+  its `ret` values are bound to the caller's `dsts`; execution continues at
+  `cont` with `contArgs`.
+- Traps: `divByZero`, `intOverflow` (signed `INT_MIN / -1`), `outOfBounds`,
+  `undefinedElem`, `unreachable` — same situations as L0, SMIR's own enum.
+- Fuel: evaluation is fuel-bounded (`.timeout` on exhaustion). Fuel
+  soundness (a validated module never times out under
+  `1 + Σ loopBounds + straightline`) is a theorem obligation of validation.
+- Unchecked division by zero yields 0 (hardware wrapping semantics) — this
+  is the form circuits need; the `check : Bool` flag keeps both meanings
+  in one IR.
+
+## Validation obligations (to be formalized in `Smir/Validate.lean`)
+
+1. All `ValId`s referenced by a function are `< nVals`.
+2. All `BlockId`s are `< blocks.size`; all `FuncId`s are `< funcs.size`.
+3. Block parameter arity matches every jump into the block.
+4. SSA: each `dst` is bound at most once per function.
+5. Back edges (per the CFG) point at blocks with a `loopBounds` entry;
+   the bound is an upper bound on iterations from any entry.
+6. Types: every instruction's operands/results have the expected `Ty`.
+
+## Spec predicate (`Smir/Spec.lean`, planned)
+
+`Spec_smir m f input output` — function `f` of module `m`, invoked with
+`input`, either traps, or produces `output` within the fuel bound implied
+by `loopBounds`. The L0→L1 translation's preservation theorem is:
+
+- **Soundness**: if WASM execution of `f` on `input` yields `output`, then
+  SMIR execution of `translate f` on `input` yields the translated
+  `output` (same trap or same result).
+- **Completeness**: if SMIR execution of `translate f` yields `output`
+  (within fuel), then WASM execution of `f` yields `output` too.
+
+Together: `Spec_wasm f ⇔ Spec_smir (translate f)` for validated modules.

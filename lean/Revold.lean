@@ -1,10 +1,21 @@
 /-
 Revold — a formally-verified compiler from WebAssembly to zk circuits.
 
-Layer L0: WebAssembly semantics (scoped: everything except floats and SIMD;
-`call_indirect` with tables, type checks, and traps is included).
+Root module: re-exports the IR layers. Layer ladder (each edge gets a
+preservation theorem):
+
+- L0 `Revold.Wasm`  — trusted WebAssembly core-subset semantics
+- L1 `Revold.Smir`  — Shared Module IR: typed SSA, blocks-with-parameters,
+  calls-with-continuations, bounded back edges
+- L2 `Revold.Fmir`  — Flattened Module IR (planned): no calls, loops unrolled
+  or muxed
+- L3 `Revold.Circuit` — Clean circuit lowering (planned)
 -/
 module
 
-public import Revold.Wasm.Types
-
+public import Revold.Wasm.Values
+public import Revold.Wasm.Instr
+public import Revold.Wasm.State
+public import Revold.Wasm.Module
+public import Revold.Smir.Types
+public import Revold.Smir.Exec
