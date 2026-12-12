@@ -19,3 +19,4 @@ public import Revold.Wasm.State
 public import Revold.Wasm.Module
 public import Revold.Smir.Types
 public import Revold.Smir.Exec
+public import Revold.Smir.FromWasm
