@@ -28,7 +28,7 @@ namespace Revold.Wasm
 
 /-- Arithmetic (floor) shift right for 64-bit values stored as `UInt64`:
 for the two's-complement interpretation, `shr_s` by `k` equals the floor of
-division by `2^k`. -/
+division by `2^k`. Sign-fills only when the input's top bit is set. -/
 def i64ShrS (a b : UInt64) : UInt64 :=
   -- arithmetic shift right over two's-complement bits: sign-fill the
   -- shifted-out high bits (same construction as the SMIR evaluator's
@@ -37,7 +37,9 @@ def i64ShrS (a b : UInt64) : UInt64 :=
   if k == 0 then a
   else
     let logical := a >>> (UInt64.ofNat k)
-    let mask := (0xFFFFFFFFFFFFFFFF : UInt64) <<< (UInt64.ofNat (64 - k))
+    let mask := if a.toNat ≥ 0x8000000000000000 then
+                  (0xFFFFFFFFFFFFFFFF : UInt64) <<< (UInt64.ofNat (64 - k))
+                else 0
     logical ||| mask
 
 /-- Evaluate a binary operation. Traps (via `none`) on division by zero or

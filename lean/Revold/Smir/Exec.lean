@@ -78,13 +78,18 @@ deriving Repr
 /-! ## Instruction semantics -/
 
 /-- Arithmetic (floor) shift right over 64-bit two's-complement bits:
-`shr_s` by `k` equals the floor of division by `2^k`. -/
+`shr_s` by `k` equals the floor of division by `2^k`. Sign-fills only when
+the input's top bit is set (a positive value shifted right must stay
+positive). -/
 @[expose] public def shrS64 (a : UInt64) (b : UInt64) : UInt64 :=
   let k := (b.toNat % 64)
   if k == 0 then a
   else
     let logical := a >>> (UInt64.ofNat k)
-    let mask := (0xFFFFFFFFFFFFFFFF : UInt64) <<< (UInt64.ofNat (64 - k))
+    -- sign-fill: OR the mask in only when the top bit of `a` is set
+    let mask := if a.toNat ≥ 0x8000000000000000 then
+                  (0xFFFFFFFFFFFFFFFF : UInt64) <<< (UInt64.ofNat (64 - k))
+                else 0
     logical ||| mask
 
 /-- Evaluate a binary operation. `check`-flagged trapping variants use

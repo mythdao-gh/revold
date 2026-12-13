@@ -130,8 +130,9 @@ instance : Inhabited T := ⟨{}⟩
     | some (addr, v, rest) =>
       -- stores bind no value but still allocate the slot id for
       -- uniformity: every translated instruction bumps the counter by
-      -- exactly one, keeping the fuel/size bookkeeping uniform.
-      some { t with nextVal := t.nextVal + 1,
+      -- exactly one, keeping the fuel/size bookkeeping uniform. The
+      -- operands are consumed: the stack continues from `rest`.
+      some { t with nextVal := t.nextVal + 1, stack := rest,
                     cur := t.cur.push (.store offset addr v) }
   | _ => none
 

@@ -6,7 +6,10 @@ this table honest — a row is `proven` only when its theorem exists and compile
 | Edge / pass | Layer | Statement | Status |
 |---|---|---|---|
 | L0 WASM semantics | L0 | trusted definition (`Revold/Wasm`) | seeded (types only) |
-| WASD→SMIR translation | L0→L1 | `Spec_wasm ⇒ Spec_smir` | not started |
+| Straight-line pure fragment (const/bin/eqz) | L0→L1 | `transPure_sound` (Theorems/StraightLine) | **proven, sorry-free** |
+| Memory fragment (load/store) | L0→L1 | `transPureM_sound` (Theorems/Memory) | **proven, sorry-free** |
+| readU32Le/writeU32Le agreement | L0↔L1 | `readU32Le_agree`/`writeU32Le_agree` | **proven (rfl)** |
+| WASD→SMIR translation (CFG, calls, traps) | L0→L1 | `Spec_wasm ⇒ Spec_smir` full statement | stated in spec/smir.md; CFG-join theorem next |
 | SMIR passes (fold/DCE/CSE) | L1 | per-pass preservation | not started |
 | SMIR→FMIR (inline, mux-loop, unroll) | L1→L2 | composite equivalence | not started |
 | FMIR passes (guard/state simplification) | L2 | per-pass preservation | not started |
