@@ -79,7 +79,7 @@ deriving Repr
 
 /-- Arithmetic (floor) shift right over 64-bit two's-complement bits:
 `shr_s` by `k` equals the floor of division by `2^k`. -/
-public def shrS64 (a : UInt64) (b : UInt64) : UInt64 :=
+@[expose] public def shrS64 (a : UInt64) (b : UInt64) : UInt64 :=
   let k := (b.toNat % 64)
   if k == 0 then a
   else
@@ -89,7 +89,7 @@ public def shrS64 (a : UInt64) (b : UInt64) : UInt64 :=
 
 /-- Evaluate a binary operation. `check`-flagged trapping variants use
 the L0 trapping conventions (divisor zero; signed `INT_MIN / -1`). -/
-public def evalBin (op : BinOp) (x y : Value) : Res1 :=
+@[expose] public def evalBin (op : BinOp) (x y : Value) : Res1 :=
   match x, y with
   | .i32 a, .i32 b =>
     match op with
@@ -138,7 +138,7 @@ public def evalBin (op : BinOp) (x y : Value) : Res1 :=
   | _, _ => .trap .unreachable
 
 /-- Read a little-endian `u32` at absolute address `addr`. -/
-public def readU32Le (mem : ByteArray) (addr : Nat) : UInt32 :=
+@[expose] public def readU32Le (mem : ByteArray) (addr : Nat) : UInt32 :=
   let b0 := mem.get! addr
   let b1 := mem.get! (addr + 1)
   let b2 := mem.get! (addr + 2)
@@ -146,7 +146,7 @@ public def readU32Le (mem : ByteArray) (addr : Nat) : UInt32 :=
   b0.toUInt32 ||| (b1.toUInt32 <<< 8) ||| (b2.toUInt32 <<< 16) ||| (b3.toUInt32 <<< 24)
 
 /-- Write a little-endian `u32` at absolute address `addr`. -/
-public def writeU32Le (mem : ByteArray) (addr : Nat) (v : UInt32) : ByteArray :=
+@[expose] public def writeU32Le (mem : ByteArray) (addr : Nat) (v : UInt32) : ByteArray :=
   let d1 := mem.data.set! addr (v.toUInt8)
   let d2 := d1.set! (addr + 1) ((v >>> 8).toUInt8)
   let d3 := d2.set! (addr + 2) ((v >>> 16).toUInt8)
@@ -154,7 +154,7 @@ public def writeU32Le (mem : ByteArray) (addr : Nat) (v : UInt32) : ByteArray :=
   { data := d4 }
 
 /-- Execute one pure instruction: binds `dst` in the environment, or traps. -/
-public def stepInstr (st : St) (instr : Instr) : Except Trap St :=
+@[expose] public def stepInstr (st : St) (instr : Instr) : Except Trap St :=
   match instr with
   | .const32 v dst => .ok { st with env := st.env.set! dst (.i32 v) }
   | .const64 v dst => .ok { st with env := st.env.set! dst (.i64 v) }

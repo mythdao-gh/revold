@@ -113,7 +113,7 @@ public inductive Terminator where
     (dsts : List ValId) (cont : BlockId) (contArgs : List ValId)
   /-- return from the function -/
   | ret (vals : List ValId)
-deriving Repr
+deriving Repr, Inhabited
 
 /-! ## Structure -/
 
@@ -124,7 +124,7 @@ public structure Block where
   params : List Ty
   body : Array Instr
   term : Terminator
-deriving Repr
+deriving Repr, Inhabited
 
 /-- A function: signature, SSA namespace size (`nVals`), entry block, block
 array, and static loop bounds. `loopBounds` maps each loop-header block id
@@ -136,7 +136,7 @@ public structure Func where
   entry : BlockId
   blocks : Array Block
   loopBounds : List (BlockId × Nat)
-deriving Repr
+deriving Repr, Inhabited
 
 /-- A global's (constant) value: integers only at this stage. -/
 public inductive SmirValue where
