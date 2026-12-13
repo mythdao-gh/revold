@@ -75,9 +75,11 @@ and bitwise/shift ops.
   `cont` with `contArgs`.
 - Traps: `divByZero`, `intOverflow` (signed `INT_MIN / -1`), `outOfBounds`,
   `undefinedElem`, `unreachable` — same situations as L0, SMIR's own enum.
-- Fuel: evaluation is fuel-bounded (`.timeout` on exhaustion). Fuel
-  soundness (a validated module never times out under
-  `1 + Σ loopBounds + straightline`) is a theorem obligation of validation.
+- Fuel: evaluation is fuel-bounded (`.timeout` on exhaustion). `Run.lean`
+  spends one unit on block entry and one on terminator dispatch; a
+  call-free path visiting `N` blocks and ending in a return needs `2*N`
+  units (including its final return dispatch). A module-wide bound
+  derived from validated loop and call bounds remains a theorem obligation.
 - Unchecked division by zero yields 0 (hardware wrapping semantics) — this
   is the form circuits need; the `check : Bool` flag keeps both meanings
   in one IR.
@@ -105,3 +107,20 @@ by `loopBounds`. The L0→L1 translation's preservation theorem is:
   (within fuel), then WASM execution of `f` yields `output` too.
 
 Together: `Spec_wasm f ⇔ Spec_smir (translate f)` for validated modules.
+
+### Backward reachability in Lean
+
+`Theorems/Reachability.lean` relates a SMIR block entry to residual Wasm
+code and its runtime state through `Corresponds`: the designated operand
+slots are in bounds and agree with the Wasm stack, and memory agrees.
+`BackwardSimulation` supplies the local obligations: block lookup, replay
+of the selected successor’s Wasm continuation, and agreement on returns and
+body traps. Given those obligations and entry correspondence,
+`execFunc_complete` reconstructs an actual `Wasm.evalSeq` execution for
+every non-timeout SMIR result. It uses induction on SMIR fuel, not a static
+loop bound, and covers `jmp`, `brIf`, and `ret` with empty jump arguments.
+The obligations are discharged for a parameterless function containing
+only an empty Wasm block: the compiled entry jumps to a distinct join
+block, and the run returns at fuel 4. The general proof that `transFunc`
+supplies these obligations remains open, as do calls, value-carrying joins
+and full trap alignment.

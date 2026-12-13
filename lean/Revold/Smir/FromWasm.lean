@@ -33,8 +33,8 @@ namespace Revold.Smir.FromWasm
 public structure T where
   /-- next fresh SSA value id -/
   nextVal : Nat := 0
-  /-- next fresh block id -/
-  nextBlock : Nat := 0
+  /-- next fresh block id (the initial block already owns id 0) -/
+  nextBlock : Nat := 1
   /-- id of the block being built -/
   curId : Nat := 0
   /-- SSA values currently on the translation stack -/
@@ -176,7 +176,7 @@ public def goSeq (fuel : Nat) (t : T) (labels : List (BlockId × Bool))
       | bound :: supply =>
         let headerId := t.nextBlock
         let afterId := t.nextBlock + 1
-        let t0 : T := { t with nextBlock := afterId + 2, boundsSupply := supply,
+        let t0 : T := { t with nextBlock := afterId + 1, boundsSupply := supply,
                                loopBoundsRev := (headerId, bound) :: t.loopBoundsRev }
         let t1 := (t0.close (.jmp headerId [])).start headerId
         match goSeq fuel' t1 ((headerId, true) :: labels) body.toList with
@@ -192,7 +192,7 @@ public def goSeq (fuel : Nat) (t : T) (labels : List (BlockId × Bool))
         let thenId := t.nextBlock
         let elseId := t.nextBlock + 1
         let afterId := t.nextBlock + 2
-        let t0 : T := { t with nextBlock := afterId + 3, stack := stackRest }
+        let t0 : T := { t with nextBlock := afterId + 1, stack := stackRest }
         let t1 := (t0.close (.brIf cond thenId [] elseId [])).start thenId
         match goSeq fuel' t1 ((afterId, false) :: labels) tbody.toList with
         | none => none
@@ -268,6 +268,20 @@ public def transFunc (bounds : List Nat) (ft : Wasm.FuncType) (f : Wasm.Func) : 
            , entry := 0
            , blocks := blocks
            , loopBounds := t'.loopBoundsRev.reverse }
+
+/-- The first forward join does not alias the entry block. -/
+public theorem transFunc_empty_block (bounds : List Nat) (ft : Wasm.FuncType)
+    (typeIdx : Nat) :
+    transFunc bounds ft ⟨typeIdx, #[.block #[]]⟩ =
+      some { signature := transFuncTy ft, nVals := 0, entry := 0,
+             blocks := #[⟨[], #[], .jmp 1 []⟩, ⟨[], #[], .ret []⟩], loopBounds := [] } := by
+  have hseen : (((Array.replicate 2 false).setIfInBounds 1 true).setIfInBounds 0 true).all
+      (fun b => b) 0 2 = true := by
+    apply Array.all_iff_forall.mpr
+    intro i _ hi
+    have : i = 0 ∨ i = 1 := by omega
+    rcases this with rfl | rfl <;> rfl
+  simp [transFunc, wasmFuelBudget, goSeq, T.close, T.start, assemble, hseen]
 
 /-- Translate a whole module. Fails (`none`) if any function is refused
 (or lacks a valid type index). -/

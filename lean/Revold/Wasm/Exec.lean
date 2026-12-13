@@ -104,7 +104,7 @@ def evalBin (op : BinOp) (a b : Value) : Option Value :=
 
 /-- Evaluate an instruction sequence. `fuel` bounds the number of evaluation
 steps; exhaustion mid-sequence yields `.timeout`. -/
-def evalSeq : Nat → List Instr → ModuleInst → St → Res
+public def evalSeq : Nat → List Instr → ModuleInst → St → Res
   | _, [], _, st => .ok st
   | 0, _, _, _ => .timeout
   | fuel+1, .i32Const v :: rest, mi, st =>
@@ -199,5 +199,16 @@ def evalSeq : Nat → List Instr → ModuleInst → St → Res
           evalSeq fuel rest mi { st with stack := tl, mem := writeU32Le st.mem ea val }
         else .trap .outOfBounds
       | _ => .trap .unreachable
+
+/-- An empty sequence finishes immediately, even with zero fuel. -/
+public theorem evalSeq_nil (fuel : Nat) (mi : ModuleInst) (st : St) :
+    evalSeq fuel [] mi st = .ok st := by
+  rw [evalSeq]
+
+/-- Entering an empty block resumes the suffix with the same state. -/
+public theorem evalSeq_empty_block (fuel : Nat) (rest : List Instr) (mi : ModuleInst)
+    (st : St) : evalSeq (fuel + 1) (.block #[] :: rest) mi st = evalSeq fuel rest mi st := by
+  rw [evalSeq]
+  simp only [evalSeq_nil]
 
 end Revold.Wasm

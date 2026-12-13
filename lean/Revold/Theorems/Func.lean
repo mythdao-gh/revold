@@ -33,6 +33,14 @@ public def entryEnv (f : Func) (args : List Value) : Array Value :=
   (List.range args.length).foldl (fun e i => e.set! i args[i]!)
     (List.replicate f.nVals (.i32 0) |>.toArray)
 
+/-- At a valid function index, `execFunc` enters the CFG with the initialized state. -/
+public theorem execFunc_entry (funcs : Array Func) (fid : FuncId) (f : Func)
+    (fuel : CfgFuel) (args : List Value) (mem : ByteArray)
+    (hf : funcs[fid]? = some f) :
+    execFunc funcs fid fuel args mem =
+      execBlock f.blocks funcs fuel f.entry ⟨entryEnv f args, mem⟩ := by
+  simp only [execFunc, hf, entryEnv]
+
 /-- Function-level preservation (straight-line fragment): a function whose
 body is a straight-line instruction sequence translated to a single block
 with a `ret` terminator executes through `execFunc` to `.ret` of the
