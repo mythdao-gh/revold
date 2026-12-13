@@ -33,14 +33,14 @@ namespace Revold.Smir
 /-! ## Environment helpers -/
 
 /-- Bind call arguments: map argument value ids to values. -/
-public def callArgs (st : St) (args : List ValId) : Option (Array Value) :=
+@[expose] public def callArgs (st : St) (args : List ValId) : Option (Array Value) :=
   match args.mapM (fun v => st.env[v]?) with
   | none => none
   | some l => some l.toArray
 
 /-- Fresh callee frame: the callee's environment is exactly its arguments
 padded with zeros; argument `i` binds to slot `i`. -/
-public def mkFrame (args : Array Value) : St :=
+@[expose] public def mkFrame (args : Array Value) : St :=
   let n := args.size
   let env := (List.replicate (n + 8) (.i32 0) |>.toArray)
   let env := (List.range n).foldl (fun e i => e.set! i args[i]!) env
@@ -48,7 +48,7 @@ public def mkFrame (args : Array Value) : St :=
 
 /-- Bind a continuation's block parameters from the given argument ids.
 An argument id must already be bound in `st.env` (SSA discipline). -/
-public def bindParams (blocks : Array Block) (bid : BlockId) (args : List ValId)
+@[expose] public def bindParams (blocks : Array Block) (bid : BlockId) (args : List ValId)
     (st : St) : Option St :=
   match blocks[bid]? with
   | none => none
@@ -59,7 +59,7 @@ public def bindParams (blocks : Array Block) (bid : BlockId) (args : List ValId)
     else none
 
 /-- Bind call results to destination slots. -/
-public def bindDsts (st : St) (dsts : List ValId) (vals : List Value) : Option St :=
+@[expose] public def bindDsts (st : St) (dsts : List ValId) (vals : List Value) : Option St :=
   if dsts.length == vals.length then
     let env := dsts.zip vals |>.foldl (fun e p => e.set! p.1 p.2) st.env
     some { st with env := env }
@@ -77,7 +77,7 @@ mutual
 `blocks` is the function's block array; `funcs` the module's (for calls);
 `fuel` bounds terminator dispatches. The result is the function's outcome:
 `.ret vals` on return, `.trap t`, or `.timeout` on fuel exhaustion. -/
-public def execBlock
+@[expose] public def execBlock
     (blocks : Array Block) (funcs : Array Func) (fuel : CfgFuel)
     (bid : BlockId) (st : St) : Res :=
   match fuel with
@@ -91,7 +91,7 @@ public def execBlock
       | .ok st' => execTerm blocks funcs fuel' blk.term st'
 termination_by fuel
 /-- Dispatch one terminator. -/
-public def execTerm
+@[expose] public def execTerm
     (blocks : Array Block) (funcs : Array Func) (fuel : CfgFuel)
     (term : Terminator) (st : St) : Res :=
   match fuel with
