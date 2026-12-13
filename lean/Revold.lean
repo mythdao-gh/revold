@@ -19,6 +19,7 @@ public import Revold.Wasm.State
 public import Revold.Wasm.Module
 public import Revold.Smir.Types
 public import Revold.Smir.Exec
+public import Revold.Smir.Run
 public import Revold.Smir.FromWasm
 public import Revold.Theorems.StraightLine
 public import Revold.Theorems.Memory

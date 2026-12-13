@@ -32,7 +32,9 @@ pub enum BinOp {
 }
 
 impl Clone for BinOp {
-    fn clone(&self) -> BinOp { *self }
+    fn clone(&self) -> BinOp {
+        *self
+    }
 }
 impl Copy for BinOp {}
 impl PartialEq for BinOp {
@@ -181,12 +183,18 @@ mod tests {
 
     #[test]
     fn add_wraps() {
-        assert!(matches!(eval_bin_i32(BinOp::Add, u32::MAX, 1), Res1::Val(0)));
+        assert!(matches!(
+            eval_bin_i32(BinOp::Add, u32::MAX, 1),
+            Res1::Val(0)
+        ));
     }
 
     #[test]
     fn div_s_traps() {
-        assert!(matches!(eval_bin_i32(BinOp::DivS, 1, 0), Res1::TrapDivByZero));
+        assert!(matches!(
+            eval_bin_i32(BinOp::DivS, 1, 0),
+            Res1::TrapDivByZero
+        ));
         assert!(matches!(
             eval_bin_i32(BinOp::DivS, 0x80000000, 0xFFFFFFFF),
             Res1::TrapIntOverflow
@@ -202,13 +210,19 @@ mod tests {
     #[test]
     fn rem_s_int_min() {
         // INT_MIN rem -1 = 0, no trap
-        assert!(matches!(eval_bin_i32(BinOp::RemS, 0x80000000, 0xFFFFFFFF), Res1::Val(0)));
+        assert!(matches!(
+            eval_bin_i32(BinOp::RemS, 0x80000000, 0xFFFFFFFF),
+            Res1::Val(0)
+        ));
     }
 
     #[test]
     fn shifts_wrap_count() {
         assert!(matches!(eval_bin_i32(BinOp::Shl, 1, 33), Res1::Val(2)));
-        assert!(matches!(eval_bin_i32(BinOp::ShrU, 0x80000000, 31), Res1::Val(1)));
+        assert!(matches!(
+            eval_bin_i32(BinOp::ShrU, 0x80000000, 31),
+            Res1::Val(1)
+        ));
         // arithmetic: -8 >> 1 = -4
         // -8 >> 1 arithmetic = -4 = 0xFFFFFFFC
         assert!(matches!(
@@ -245,6 +259,8 @@ impl PartialEq for Res1 {
 impl Eq for Res1 {}
 
 impl Clone for Res1 {
-    fn clone(&self) -> Res1 { *self }
+    fn clone(&self) -> Res1 {
+        *self
+    }
 }
 impl Copy for Res1 {}

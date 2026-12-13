@@ -193,7 +193,7 @@ the L0 trapping conventions (divisor zero; signed `INT_MIN / -1`). -/
     | _, _ => .error .unreachable
 
 /-- Run a straight-line instruction array from index `i`. -/
-def runInstrsFrom (st : St) (instrs : Array Instr) (i : Nat) : Except Trap St :=
+@[expose] public def runInstrsFrom (st : St) (instrs : Array Instr) (i : Nat) : Except Trap St :=
   if i ≥ instrs.size then .ok st
   else
     match instrs[i]? with
