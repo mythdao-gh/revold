@@ -14,6 +14,7 @@ this table honest — a row is `proven` only when its theorem exists and compile
 | Executor bridge (array↔list suffix) | L0→L1 | `runInstrsFrom_eq_execFrom` (Theorems/Cfg) | **proven, sorry-free** |
 | Block-local preservation (body+terminator) | L0→L1 | `block_preserve` (Theorems/Block) | **proven, sorry-free** |
 | ret agreement + pointwise value correspondence | L0→L1 | `execTerm_ret_nil`, `corr_map`, `ret_list_eq` (Theorems/Cfg) | **proven, sorry-free** |
+| Chain composition (jmp→ret, fuel accounting) | L0→L1 | `chain_two` (Theorems/Cfg) | **proven, sorry-free** |
 | SMIR passes (fold/DCE/CSE) | L1 | per-pass preservation | not started |
 | SMIR→FMIR (inline, mux-loop, unroll) | L1→L2 | composite equivalence | not started |
 | FMIR passes (guard/state simplification) | L2 | per-pass preservation | not started |
