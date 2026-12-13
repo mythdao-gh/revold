@@ -149,7 +149,17 @@ theorem transPure_nextVal (fuel : Nat) (t : T) (ins : List Wasm.Instr) :
           | i32Eqz | i64Eqz =>
             simp only [goInstr] at hgo
             split at hgo
-            · exact absurd hgo (by simp)
+            · simp at hgo
+            · injection hgo with he; subst he; rfl
+          | i32Load _ =>
+            simp only [goInstr] at hgo
+            split at hgo
+            · simp at hgo
+            · injection hgo with he; subst he; rfl
+          | i32Store _ =>
+            simp only [goInstr] at hgo
+            split at hgo
+            · simp at hgo
             · injection hgo with he; subst he; rfl
           | _ => simp [goInstr] at hgo
         have ih' := ih t1 rest t' h

@@ -28,7 +28,7 @@ namespace Revold.Wasm
 
 /-- Evaluate a binary operation. Traps (via `none`) on division by zero or
 the signed-division overflow `INT_MIN / -1`. -/
-def evalBin (op : BinOp) (a b : Value) : Option Value :=
+@[expose] def evalBin (op : BinOp) (a b : Value) : Option Value :=
   match a, b with
   | .i32 a, .i32 b =>
     match op with
@@ -71,7 +71,7 @@ def evalBin (op : BinOp) (a b : Value) : Option Value :=
 /-- Arithmetic (floor) shift right for 64-bit values stored as `UInt64`:
 for the two's-complement interpretation, `shr_s` by `k` equals the floor of
 division by `2^k`. -/
-def Wasm.i64ShrS (a b : UInt64) : UInt64 :=
+@[expose] def Wasm.i64ShrS (a b : UInt64) : UInt64 :=
   let x : Int := a.toInt64.toInt
   let d : Int := 2 ^ (b.toNat % 64)
   let q : Int := x / d
@@ -80,7 +80,7 @@ def Wasm.i64ShrS (a b : UInt64) : UInt64 :=
 /-! ## Sequence evaluation -/
 
 /-- Read a little-endian `u32` at absolute address `addr`. -/
-def readU32Le (mem : ByteArray) (addr : Nat) : UInt32 :=
+@[expose] def readU32Le (mem : ByteArray) (addr : Nat) : UInt32 :=
   let b0 := mem.get! addr
   let b1 := mem.get! (addr + 1)
   let b2 := mem.get! (addr + 2)
@@ -88,7 +88,7 @@ def readU32Le (mem : ByteArray) (addr : Nat) : UInt32 :=
   b0.toUInt32 ||| (b1.toUInt32 <<< 8) ||| (b2.toUInt32 <<< 16) ||| (b3.toUInt32 <<< 24)
 
 /-- Write a little-endian `u32` at absolute address `addr`. -/
-def writeU32Le (mem : ByteArray) (addr : Nat) (v : UInt32) : ByteArray :=
+@[expose] def writeU32Le (mem : ByteArray) (addr : Nat) (v : UInt32) : ByteArray :=
   let d1 := mem.data.set! addr (v.toUInt8)
   let d2 := d1.set! (addr + 1) ((v >>> 8).toUInt8)
   let d3 := d2.set! (addr + 2) ((v >>> 16).toUInt8)
@@ -97,7 +97,7 @@ def writeU32Le (mem : ByteArray) (addr : Nat) (v : UInt32) : ByteArray :=
 
 /-- Evaluate an instruction sequence. `fuel` bounds the number of evaluation
 steps; exhaustion mid-sequence yields `.timeout`. -/
-def evalSeq : Nat → List Instr → ModuleInst → St → Res
+@[expose] def evalSeq : Nat → List Instr → ModuleInst → St → Res
   | _, [], _, st => .ok st
   | 0, _, _, _ => .timeout
   | fuel+1, .i32Const v :: rest, mi, st =>

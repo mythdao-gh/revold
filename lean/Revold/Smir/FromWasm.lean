@@ -15,8 +15,8 @@ Refusals (documented, by design):
 - `br`/`return_` must end their sequence (no dead code after).
 - Branches/joins carry no values (block params stay empty); value-carrying
   joins are a validation-level extension.
-- `brTable`, `call`, `callIndirect`, memory ops: refused here; they arrive
-  with the muxed lowering (Phase 2) and the memory pass.
+- `brTable`, `call`, `callIndirect`: refused here; they arrive with the
+  muxed lowering (Phase 2).
 - `loop` requires a static trip bound from `boundsSupply` (validation
   rejects unbounded back edges; the bound is an upper bound on iterations).
 -/
@@ -118,6 +118,21 @@ instance : Inhabited T := ⟨{}⟩
     | some (x, rest) =>
       some { t with nextVal := t.nextVal + 1, stack := t.nextVal :: rest,
                     cur := t.cur.push (.eqz x t.nextVal) }
+  | .i32Load offset =>
+    match pop t.stack with
+    | none => none
+    | some (addr, rest) =>
+      some { t with nextVal := t.nextVal + 1, stack := t.nextVal :: rest,
+                    cur := t.cur.push (.load offset addr t.nextVal) }
+  | .i32Store offset =>
+    match pop2 t.stack with
+    | none => none
+    | some (addr, v, rest) =>
+      -- stores bind no value but still allocate the slot id for
+      -- uniformity: every translated instruction bumps the counter by
+      -- exactly one, keeping the fuel/size bookkeeping uniform.
+      some { t with nextVal := t.nextVal + 1,
+                    cur := t.cur.push (.store offset addr v) }
   | _ => none
 
 /-! ## Control flow -/
