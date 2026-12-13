@@ -324,4 +324,29 @@ public theorem ret_list_eq (vals : List ValId) (vs : List Wasm.Value)
     vals.map (fun v => env[v]?.getD (.i32 0)) = vs.map toSmirVal := by
   apply corr_map vals vs env hcorr
 
+/-! ## Chain composition -/
+
+/-- A two-block chain: A dispatches `jmp b []` (one fuel), B's body runs
+(via the executor bridge, no fuel), B dispatches `ret` (one fuel). Total
+fuel for a clean run: one per block dispatch, plus one for the ret's
+`succ` form. -/
+public theorem chain_two :
+    ∀ (blocks : Array Block) (funcs : Array Func)
+        (a b : BlockId) (blkA blkB : Block) (st : St) (g : Nat)
+        (st1 st2 : St) (valsB : List ValId),
+    blocks[a]? = some blkA → blocks[b]? = some blkB →
+    blkA.term = .jmp b [] → blkB.term = .ret valsB → blkB.params = [] →
+    execFrom st blkA.body.toList = .ok st1 →
+    execFrom st1 blkB.body.toList = .ok st2 →
+    execBlock blocks funcs (g+4) a st
+      = .ret (valsB.map (fun v => st2.env[v]?.getD (.i32 0))) := by
+  intro blocks funcs a b blkA blkB st g st1 st2 valsB
+    hA hB htermA htermB hpB hAbody hBbody
+  rw [execBlock_unfold blocks funcs a st blkA hA (g+3), hAbody]
+  simp only [htermA]
+  rw [execTerm_jmp_nil blocks funcs b st1 blkB hB hpB (g+2)]
+  rw [execBlock_unfold blocks funcs b st1 blkB hB (g+1), hBbody]
+  simp only [htermB]
+  rw [execTerm_ret_nil blocks funcs valsB st2 g]
+
 end Revold.Theorems.Cfg
