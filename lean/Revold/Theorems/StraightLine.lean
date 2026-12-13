@@ -49,14 +49,14 @@ open Revold.Smir.FromWasm
 /-! ## The pure fragment -/
 
 /-- Map a Wasm runtime value to an SMIR runtime value. -/
-def toSmirVal : Wasm.Value → Smir.Value
+public def toSmirVal : Wasm.Value → Smir.Value
   | .i32 v => .i32 v
   | .i64 v => .i64 v
   | .funcref f => .funcref f
   | .externref e => .externref e
 
 /-- Non-trapping i32 binary ops. -/
-def pureBin (op : Wasm.BinOp) (a b : UInt32) : Option UInt32 :=
+public def pureBin (op : Wasm.BinOp) (a b : UInt32) : Option UInt32 :=
   match op with
   | .add => some (a + b)
   | .sub => some (a - b)
@@ -69,7 +69,7 @@ def pureBin (op : Wasm.BinOp) (a b : UInt32) : Option UInt32 :=
   | _ => none
 
 /-- Stack-machine semantics of the pure fragment (stack is top-first). -/
-def evalPure : List Wasm.Instr → List Wasm.Value → Option (List Wasm.Value)
+public def evalPure : List Wasm.Instr → List Wasm.Value → Option (List Wasm.Value)
   | [], vs => some vs
   | .i32Const v :: rest, vs => evalPure rest (.i32 v :: vs)
   | .i32Bin op :: rest, vs =>
@@ -86,7 +86,7 @@ def evalPure : List Wasm.Instr → List Wasm.Value → Option (List Wasm.Value)
   | _ :: _, _ => none
 
 /-- Translation of the pure fragment through `goInstr`. -/
-def transPure : Nat → T → List Wasm.Instr → Option T
+public def transPure : Nat → T → List Wasm.Instr → Option T
   | 0, _, _ => none
   | _+1, t, [] => some t
   | fuel+1, t, i :: rest =>
@@ -96,13 +96,13 @@ def transPure : Nat → T → List Wasm.Instr → Option T
 
 /-- Correspondence: SMIR env slots named by `ids` hold the SMIR encodings
 of the Wasm value stack `vs` (both lists top-first). -/
-def corr (env : Array Smir.Value) (ids : List Smir.ValId) (vs : List Wasm.Value) : Prop :=
+public def corr (env : Array Smir.Value) (ids : List Smir.ValId) (vs : List Wasm.Value) : Prop :=
   ids.length = vs.length ∧
   ∀ p, p < vs.length → env[ids.getD p 0]! = toSmirVal (vs.getD p default)
 
 /-- Straight-line SMIR execution over a list of instructions, starting
 from an environment (memory is unused in the pure fragment). -/
-def execFrom (env : Array Smir.Value) (ins : List Smir.Instr) :
+public def execFrom (env : Array Smir.Value) (ins : List Smir.Instr) :
     Except Smir.Trap (Array Smir.Value) :=
   match ins with
   | [] => .ok env
@@ -113,7 +113,7 @@ def execFrom (env : Array Smir.Value) (ins : List Smir.Instr) :
 
 /-! ## Auxiliary lemmas -/
 
-theorem pure_evalBin (op : Wasm.BinOp) (a b : UInt32) :
+public theorem pure_evalBin (op : Wasm.BinOp) (a b : UInt32) :
     match pureBin op a b with
     | none => True
     | some r => Smir.evalBin (transBinOp op) (Smir.Value.i32 a) (Smir.Value.i32 b)

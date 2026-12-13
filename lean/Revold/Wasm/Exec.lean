@@ -26,9 +26,23 @@ namespace Revold.Wasm
 
 /-! ## Binary operation semantics -/
 
+/-- Arithmetic (floor) shift right for 64-bit values stored as `UInt64`:
+for the two's-complement interpretation, `shr_s` by `k` equals the floor of
+division by `2^k`. -/
+def i64ShrS (a b : UInt64) : UInt64 :=
+  -- arithmetic shift right over two's-complement bits: sign-fill the
+  -- shifted-out high bits (same construction as the SMIR evaluator's
+  -- `shrS64`, kept textually parallel for correspondence)
+  let k := (b.toNat % 64)
+  if k == 0 then a
+  else
+    let logical := a >>> (UInt64.ofNat k)
+    let mask := (0xFFFFFFFFFFFFFFFF : UInt64) <<< (UInt64.ofNat (64 - k))
+    logical ||| mask
+
 /-- Evaluate a binary operation. Traps (via `none`) on division by zero or
 the signed-division overflow `INT_MIN / -1`. -/
-@[expose] def evalBin (op : BinOp) (a b : Value) : Option Value :=
+def evalBin (op : BinOp) (a b : Value) : Option Value :=
   match a, b with
   | .i32 a, .i32 b =>
     match op with
@@ -65,22 +79,13 @@ the signed-division overflow `INT_MIN / -1`. -/
                -- two's-complement bits only for the low bits; the v1
                -- evaluator computes it as a signed division by 2^k with
                -- floor rounding, per the core spec's arithmetic shift.
-      some (.i64 (Wasm.i64ShrS a (b % 64)))
+      some (.i64 (i64ShrS a (b % 64)))
   | _, _ => none
-
-/-- Arithmetic (floor) shift right for 64-bit values stored as `UInt64`:
-for the two's-complement interpretation, `shr_s` by `k` equals the floor of
-division by `2^k`. -/
-@[expose] def Wasm.i64ShrS (a b : UInt64) : UInt64 :=
-  let x : Int := a.toInt64.toInt
-  let d : Int := 2 ^ (b.toNat % 64)
-  let q : Int := x / d
-  if x % d == 0 || x >= 0 then q.toUInt64 else (q - 1).toUInt64
 
 /-! ## Sequence evaluation -/
 
 /-- Read a little-endian `u32` at absolute address `addr`. -/
-@[expose] def readU32Le (mem : ByteArray) (addr : Nat) : UInt32 :=
+def readU32Le (mem : ByteArray) (addr : Nat) : UInt32 :=
   let b0 := mem.get! addr
   let b1 := mem.get! (addr + 1)
   let b2 := mem.get! (addr + 2)
@@ -88,7 +93,7 @@ division by `2^k`. -/
   b0.toUInt32 ||| (b1.toUInt32 <<< 8) ||| (b2.toUInt32 <<< 16) ||| (b3.toUInt32 <<< 24)
 
 /-- Write a little-endian `u32` at absolute address `addr`. -/
-@[expose] def writeU32Le (mem : ByteArray) (addr : Nat) (v : UInt32) : ByteArray :=
+def writeU32Le (mem : ByteArray) (addr : Nat) (v : UInt32) : ByteArray :=
   let d1 := mem.data.set! addr (v.toUInt8)
   let d2 := d1.set! (addr + 1) ((v >>> 8).toUInt8)
   let d3 := d2.set! (addr + 2) ((v >>> 16).toUInt8)
@@ -97,7 +102,7 @@ division by `2^k`. -/
 
 /-- Evaluate an instruction sequence. `fuel` bounds the number of evaluation
 steps; exhaustion mid-sequence yields `.timeout`. -/
-@[expose] def evalSeq : Nat → List Instr → ModuleInst → St → Res
+def evalSeq : Nat → List Instr → ModuleInst → St → Res
   | _, [], _, st => .ok st
   | 0, _, _, _ => .timeout
   | fuel+1, .i32Const v :: rest, mi, st =>
@@ -151,7 +156,7 @@ steps; exhaustion mid-sequence yields `.timeout`. -/
   | _+1, .brTable targets default :: _, _, st =>
       match st.stack with
       | .i32 c :: _ =>
-        .br (match targets[c.val]? with | some t => t | none => default) st
+        .br (match targets[c.toNat]? with | some t => t | none => default) st
       | _ => .trap .unreachable
   | _+1, .return_ :: _, _, st => .ret st
   | fuel+1, .call f :: rest, mi, st =>
@@ -164,7 +169,7 @@ steps; exhaustion mid-sequence yields `.timeout`. -/
   | fuel+1, .callIndirect _typeIdx _tableIdx :: rest, mi, st =>
       match st.stack with
       | .i32 f :: tl =>
-        match mi.funcs[f.val]? with
+        match mi.funcs[f.toNat]? with
         | none => .trap .undefinedElem
         | some fn =>
           match evalSeq fuel fn.body.toList mi { st with stack := tl } with
@@ -181,7 +186,7 @@ steps; exhaustion mid-sequence yields `.timeout`. -/
       | _ => .trap .unreachable
   | fuel+1, .i32Store offset :: rest, mi, st =>
       match st.stack with
-      | v :: a :: tl =>
+      | v :: .i32 a :: tl =>
         let val : UInt32 :=
           match v with
           | .i32 x => x
