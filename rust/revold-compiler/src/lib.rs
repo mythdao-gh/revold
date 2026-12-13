@@ -9,6 +9,9 @@
 
 use hax_lib as hax;
 
+pub mod smir_ops;
+pub use smir_ops::*;
+
 /// Toy total-Rust function exercising the hax pipeline: wraps-with-truncation
 /// addition over u32, mirroring WASM i32.add wrap semantics.
 #[hax::requires(true)]
