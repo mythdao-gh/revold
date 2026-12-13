@@ -101,6 +101,68 @@ public theorem runInstrsFrom_zero (arr : Array Instr) (st : St) :
   rw [Nat.sub_self] at h
   exact h
 
+/-! ## execBlock unfold -/
+
+/-- `execBlock` at fuel `fuel+1` over a valid block: run the body through
+the list-suffix executor, then dispatch the terminator at the leftover
+fuel. (Fuel 0 is `.timeout` by definition; fuel 1 runs an empty body.) -/
+public theorem execBlock_unfold (blocks : Array Block) (funcs : Array Func)
+    (bid : BlockId) (st : St) (blk : Block)
+    (hblock : blocks[bid]? = some blk) :
+    ∀ fuel : Nat,
+      execBlock blocks funcs (fuel+1) bid st
+        = match execFrom st blk.body.toList with
+          | .error t => .trap t
+          | .ok st' => execTerm blocks funcs fuel blk.term st' := by
+  intro fuel
+  unfold execBlock
+  rw [hblock]
+  simp only [runInstrsFrom_zero]
+  rfl
+
+/-! ## Zero-fuel helpers -/
+
+/-- Zero fuel traps `.timeout`, never a real trap. -/
+public theorem execBlock_zero_timeout (blocks : Array Block) (funcs : Array Func)
+    (bid : BlockId) (st : St) :
+    execBlock blocks funcs 0 bid st = .timeout := by
+  unfold execBlock
+  rfl
+
+/-- Zero fuel traps `.timeout`, never a real trap (terminator form). -/
+public theorem execTerm_zero_timeout (blocks : Array Block) (funcs : Array Func)
+    (term : Terminator) (st : St) :
+    execTerm blocks funcs 0 term st = .timeout := by
+  unfold execTerm
+  rfl
+
+/-! ## Block composition -/
+
+/-- Composition: if running the block body produces `st1` (with the
+preservation package for the straight-line fragment) and dispatching the
+terminator at fuel 1 reaches `r`, then `execBlock` at fuel 1 reaches `r`. -/
+public theorem execBlock_one_compose (blocks : Array Block) (funcs : Array Func)
+    (bid : BlockId) (st : St) (blk : Block)
+    (hblock : blocks[bid]? = some blk)
+    (st1 : St) (hbody : execFrom st blk.body.toList = .ok st1)
+    (r : Res) (hterm : execTerm blocks funcs 0 blk.term st1 = r) :
+    execBlock blocks funcs 1 bid st = r := by
+  rw [execBlock_unfold blocks funcs bid st blk hblock 0, hbody]
+  show execTerm blocks funcs 0 blk.term st1 = r
+  exact hterm
+
+/-- General composition: at any fuel `fuel+1`, body result `st1` and
+terminator dispatch `execTerm fuel blk.term st1 = r` give `execBlock = r`. -/
+public theorem execBlock_compose (blocks : Array Block) (funcs : Array Func)
+    (bid : BlockId) (st : St) (blk : Block) (fuel : Nat)
+    (hblock : blocks[bid]? = some blk)
+    (st1 : St) (hbody : execFrom st blk.body.toList = .ok st1)
+    (r : Res) (hterm : execTerm blocks funcs fuel blk.term st1 = r) :
+    execBlock blocks funcs (fuel+1) bid st = r := by
+  rw [execBlock_unfold blocks funcs bid st blk hblock fuel, hbody]
+  show execTerm blocks funcs fuel blk.term st1 = r
+  exact hterm
+
 /-! ## bindParams agreement -/
 
 /-- Binding no parameters at a zero-parameter block is the identity. -/
