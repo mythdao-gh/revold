@@ -349,4 +349,37 @@ public theorem chain_two :
   simp only [htermB]
   rw [execTerm_ret_nil blocks funcs valsB st2 g]
 
+/-! ## execFunc setup -/
+
+/-- General fold invariant: `set!` never changes an array's size. -/
+public theorem foldl_size {args : List Value} : ∀ (n : Nat) (base : Array Value),
+    ((List.range n).foldl (fun e i => e.set! i args[i]!) base).size = base.size := by
+  intro n
+  induction n with
+  | zero => intro base; simp
+  | succ k ih =>
+    intro base
+    rw [List.range_succ, List.foldl_append, List.foldl_cons]
+    simp only [List.foldl_nil, Array.size_set!]
+    exact ih _
+
+/-- The entry environment size: `nVals` slots, args written in place. -/
+public theorem entryEnv_size (f : Func) (args : List Value) :
+    ((List.range args.length).foldl (fun e i => e.set! i args[i]!)
+        (List.replicate f.nVals (.i32 0) |>.toArray)).size
+      = f.nVals := by
+  rw [foldl_size args.length (List.replicate f.nVals (.i32 0) |>.toArray)]
+  simp [List.toArray]
+
+/-- `execFunc` at a valid function index unfolds to `execBlock` on the
+entry block over the zero-filled environment with args bound. -/
+public theorem execFunc_unfold (funcs : Array Func) (f : Func) (fid : FuncId)
+    (fuel : CfgFuel) (args : List Value) (mem : ByteArray)
+    (hf : funcs[fid]? = some f) :
+    execFunc funcs fid (fuel+1) args mem
+      = execBlock f.blocks funcs (fuel+1) f.entry
+          ⟨(List.range args.length).foldl (fun e i => e.set! i args[i]!)
+            (List.replicate f.nVals (.i32 0) |>.toArray), mem⟩ := by
+  simp only [execFunc, hf]
+
 end Revold.Theorems.Cfg
