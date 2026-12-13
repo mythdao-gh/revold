@@ -85,7 +85,7 @@ def evalBin (op : BinOp) (a b : Value) : Option Value :=
 /-! ## Sequence evaluation -/
 
 /-- Read a little-endian `u32` at absolute address `addr`. -/
-def readU32Le (mem : ByteArray) (addr : Nat) : UInt32 :=
+@[expose] public def readU32Le (mem : ByteArray) (addr : Nat) : UInt32 :=
   let b0 := mem.get! addr
   let b1 := mem.get! (addr + 1)
   let b2 := mem.get! (addr + 2)
@@ -93,7 +93,7 @@ def readU32Le (mem : ByteArray) (addr : Nat) : UInt32 :=
   b0.toUInt32 ||| (b1.toUInt32 <<< 8) ||| (b2.toUInt32 <<< 16) ||| (b3.toUInt32 <<< 24)
 
 /-- Write a little-endian `u32` at absolute address `addr`. -/
-def writeU32Le (mem : ByteArray) (addr : Nat) (v : UInt32) : ByteArray :=
+@[expose] public def writeU32Le (mem : ByteArray) (addr : Nat) (v : UInt32) : ByteArray :=
   let d1 := mem.data.set! addr (v.toUInt8)
   let d2 := d1.set! (addr + 1) ((v >>> 8).toUInt8)
   let d3 := d2.set! (addr + 2) ((v >>> 16).toUInt8)
