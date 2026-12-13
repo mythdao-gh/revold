@@ -12,6 +12,7 @@ this table honest — a row is `proven` only when its theorem exists and compile
 | WASD→SMIR translation (CFG, calls, traps) | L0→L1 | `Spec_wasm ⇒ Spec_smir` full statement | stated in spec/smir.md; CFG-join theorem next |
 | CFG terminator agreement (jmp/brIf, v1 joins) | L0→L1 | `execTerm_jmp_nil`, `execTerm_brIf_nil` (Theorems/Cfg) | **proven, sorry-free** |
 | Executor bridge (array↔list suffix) | L0→L1 | `runInstrsFrom_eq_execFrom` (Theorems/Cfg) | **proven, sorry-free** |
+| Block-local preservation (body+terminator) | L0→L1 | `block_preserve` (Theorems/Block) | **proven, sorry-free** |
 | SMIR passes (fold/DCE/CSE) | L1 | per-pass preservation | not started |
 | SMIR→FMIR (inline, mux-loop, unroll) | L1→L2 | composite equivalence | not started |
 | FMIR passes (guard/state simplification) | L2 | per-pass preservation | not started |
