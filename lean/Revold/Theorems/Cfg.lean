@@ -35,7 +35,7 @@ set_option autoImplicit false
 namespace Revold.Theorems.Cfg
 
 open Revold.Smir
-open Revold.Theorems.StraightLine (execFrom)
+open Revold.Theorems.StraightLine (execFrom corr toSmirVal)
 
 /-! ## Executor bridge -/
 
@@ -255,5 +255,73 @@ public theorem brIfTarget_eq (cond bid elseBid : BlockId) (st : St) (c : UInt32)
     brIfTarget cond bid elseBid st = if c != 0 then bid else elseBid := by
   unfold brIfTarget
   rw [hcond]
+
+/-! ## ret agreement -/
+
+/-- `ret` returns the mapped stack values: dispatching `.ret` yields the
+lookup list over the returned ids (fuel is consumed by the dispatch). -/
+public theorem execTerm_ret_nil (blocks : Array Block) (funcs : Array Func)
+    (vals : List ValId) (st : St) :
+    ∀ fuel' : CfgFuel,
+      execTerm blocks funcs (fuel'+1) (.ret vals) st
+        = .ret (vals.map (fun v => st.env[v]?.getD (.i32 0))) := by
+  intro fuel'
+  cases fuel' with
+  | zero => simp only [execTerm]
+  | succ f => simp only [execTerm]
+
+/-- corr's pointwise map: the id list's env lookups equal the value list's
+SMIR encodings, elementwise (both lists top-first, no reverse). -/
+public theorem corr_map : ∀ (ids : List ValId) (vs : List Wasm.Value) (env : Array Smir.Value),
+    corr env ids vs →
+    ids.map (fun v => env[v]?.getD (.i32 0)) = vs.map toSmirVal := by
+  intro ids
+  induction ids with
+  | nil =>
+    intro vs env h
+    cases vs with
+    | nil => rfl
+    | cons v tl =>
+      simp only [corr, List.length_nil, List.length_cons] at h
+      simp at h
+  | cons id rest ih =>
+    intro vs env h
+    cases vs with
+    | nil =>
+      simp only [corr, List.length_cons, List.length_nil] at h
+      simp at h
+    | cons v tl =>
+      simp only [corr] at h
+      obtain ⟨hlen, hpoint⟩ := h
+      have hlen' : rest.length = tl.length := by
+        simp only [List.length_cons] at hlen
+        omega
+      have hhead : env[id]?.getD (.i32 0) = toSmirVal v := by
+        have hp := hpoint 0 (by simp only [List.length_cons] at hlen ⊢; omega)
+        rw [List.getD_cons_zero] at hp
+        rw [List.getD_cons_zero] at hp
+        rw [Array.getElem!_eq_getD, Array.getD_eq_getD_getElem?] at hp
+        exact hp
+      have hrest' : rest.map (fun x => env[x]?.getD (.i32 0)) = tl.map toSmirVal := by
+        apply ih tl env
+        constructor
+        · exact hlen'
+        · intro p hp'
+          have hidx : p + 1 < (v :: tl).length := by
+            simp only [List.length_cons] at hlen ⊢
+            omega
+          have hp := hpoint (p+1) hidx
+          rw [List.getD_cons_succ] at hp
+          rw [List.getD_cons_succ] at hp
+          exact hp
+      simp [List.map_cons, hhead, hrest']
+
+/-- The ret value list of a translated function equals the L0 semantics'
+final value stack, element-for-element (via the corr invariant). -/
+public theorem ret_list_eq (vals : List ValId) (vs : List Wasm.Value)
+    (env : Array Smir.Value)
+    (hcorr : corr env vals vs) :
+    vals.map (fun v => env[v]?.getD (.i32 0)) = vs.map toSmirVal := by
+  apply corr_map vals vs env hcorr
 
 end Revold.Theorems.Cfg
