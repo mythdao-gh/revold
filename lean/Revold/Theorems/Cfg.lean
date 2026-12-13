@@ -28,12 +28,78 @@ module
 
 public import Revold.Smir.Run
 public import Revold.Smir.FromWasm
+public import Revold.Theorems.StraightLine
 
 set_option autoImplicit false
 
 namespace Revold.Theorems.Cfg
 
 open Revold.Smir
+open Revold.Theorems.StraightLine (execFrom)
+
+/-! ## Executor bridge -/
+
+/-- The array-indexed straight-line executor used by `execBlock` agrees
+with the list-suffix executor used by the preservation theorems: running
+from index `arr.size - k` is exactly `execFrom` over the suffix. Induction
+on the distance `k` from the end; generalizes over the state so the step
+case can apply the IH to the stepped state. -/
+public theorem runInstrsFrom_eq_execFrom (arr : Array Instr) :
+    ∀ (st : St) (k : Nat),
+      runInstrsFrom st arr (arr.size - k) = execFrom st (arr.toList.drop (arr.size - k)) := by
+  intro st k
+  induction k generalizing st with
+  | zero =>
+    simp only [Nat.sub_zero]
+    unfold runInstrsFrom
+    simp only [Nat.le_refl, ite_true]
+    have : arr.toList.drop arr.size = [] := by simp
+    rw [this]
+    rfl
+  | succ k ih =>
+    if hle : k + 1 ≤ arr.size then
+      have hilt : arr.size - (k+1) < arr.size := by omega
+      have hnotge : ¬ (arr.size - (k+1) ≥ arr.size) := by omega
+      have hnext : arr.size - (k+1) + 1 = arr.size - k := by omega
+      have hdec : arr.toList.drop (arr.size - (k+1))
+          = arr.toList[arr.size - (k+1)] :: arr.toList.drop (arr.size - (k+1) + 1) :=
+        List.drop_eq_getElem_cons hilt
+      rw [hnext] at hdec
+      rw [hdec]
+      unfold runInstrsFrom
+      simp only [hnotge, ite_false]
+      split
+      · next hnone =>
+        exact absurd hnone (by simp [hilt])
+      · next instr hsome =>
+        have hget : arr.toList[arr.size - (k+1)] = instr := by
+          have h2 : arr.toList[arr.size - (k+1)]? = some instr := by
+            rw [Array.getElem?_toList]
+            exact hsome
+          obtain ⟨_, hget⟩ := List.getElem_of_getElem? h2
+          exact hget
+        rw [hget, hnext]
+        simp only [execFrom]
+        split
+        · next st' hstep =>
+          rw [hstep]
+          exact ih st'
+        · next t heq =>
+          rw [heq]
+    else
+      have h0 : arr.size - (k+1) = 0 := by omega
+      have h0k : arr.size - k = 0 := by omega
+      rw [h0k] at ih
+      rw [h0]
+      exact ih st
+
+/-- The entry-point corollary: running a whole block body from index 0 is
+`execFrom` over the full instruction list. -/
+public theorem runInstrsFrom_zero (arr : Array Instr) (st : St) :
+    runInstrsFrom st arr 0 = execFrom st arr.toList := by
+  have h := runInstrsFrom_eq_execFrom arr st arr.size
+  rw [Nat.sub_self] at h
+  exact h
 
 /-! ## bindParams agreement -/
 
