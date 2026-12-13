@@ -24,4 +24,5 @@ public import Revold.Smir.FromWasm
 public import Revold.Theorems.StraightLine
 public import Revold.Theorems.Memory
 public import Revold.Theorems.Cfg
+public import Revold.Theorems.Block
 public import Revold.Smir.FromWasm
