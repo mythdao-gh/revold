@@ -77,10 +77,14 @@ public inductive Instr where
   | const32 (v : UInt32) (dst : ValId)
   /-- push a 64-bit constant -/
   | const64 (v : UInt64) (dst : ValId)
-  /-- binary integer operation -/
+  /-- i32 binary operation -/
   | bin (op : BinOp) (x y : ValId) (dst : ValId)
-  /-- equality with zero; result is i32 0/1 -/
+  /-- i64 binary operation -/
+  | bin64 (op : BinOp) (x y : ValId) (dst : ValId)
+  /-- i32 equality with zero -/
   | eqz (x : ValId) (dst : ValId)
+  /-- i64 equality with zero; the result is i32 -/
+  | eqz64 (x : ValId) (dst : ValId)
   /-- load a little-endian `u32` at effective address `addr + offset`;
   traps on out-of-bounds -/
   | load (offset : Nat) (addr : ValId) (dst : ValId)

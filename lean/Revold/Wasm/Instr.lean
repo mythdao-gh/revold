@@ -53,4 +53,10 @@ deriving Repr
 -- version's `DecidableEq` deriving declines nested recursion; instruction
 -- equality is not needed for the evaluator.
 
+/-- Instructions executed by the straight-line evaluator. -/
+@[expose] public def Instr.linear : Instr → Bool
+  | .i32Const _ | .i64Const _ | .i32Bin _ | .i64Bin _ | .i32Eqz | .i64Eqz
+  | .i32Load _ | .i32Store _ => true
+  | _ => false
+
 end Revold.Wasm

@@ -17,6 +17,8 @@ this table honest — a row is `proven` only when its theorem exists and compile
 | Chain composition (jmp→ret, fuel accounting) | L0→L1 | `chain_two` (Theorems/Cfg) | **proven, sorry-free** |
 | Function-level: straight-line fragment | L0→L1 | `func_preserve_straight` (Theorems/Func), relative to `evalPureM` and a matching single-block body | **proven, sorry-free** |
 | CFG backward reachability | L1→L0 | `execBlock_complete`, `execFunc_complete` (Theorems/Reachability) | **proven under `BackwardSimulation` and entry correspondence**; deriving these for general `transFunc` output is open |
+| Straight-line compiler completeness (returns and traps) | L1→L0 | `transFunc_linear_complete` (Theorems/Linear) | **proven, sorry-free** for actual `transFunc` output, with an empty source operand stack |
+| Source control replay | L0 | `evalSeq_of_le`, `Resumes.enterBlock`, `Resumes.enterLoop`, `Resumes.enterIf`, `Resumes.branch` (Theorems/WasmControl) | **proven, sorry-free**; connecting these to general compiler output is open |
 | Translated empty Wasm block | L1→L0 | `transFunc_empty_block_complete`, `transFunc_empty_block_runs` (Theorems/Reachability) | **proven, sorry-free**; entry jumps to a distinct join block, returning at fuel 4 |
 | SMIR passes (fold/DCE/CSE) | L1 | per-pass preservation | not started |
 | SMIR→FMIR (inline, mux-loop, unroll) | L1→L2 | composite equivalence | not started |

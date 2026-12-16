@@ -27,3 +27,5 @@ public import Revold.Theorems.Cfg
 public import Revold.Theorems.Block
 public import Revold.Theorems.Func
 public import Revold.Theorems.Reachability
+public import Revold.Theorems.Linear
+public import Revold.Theorems.WasmControl

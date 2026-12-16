@@ -33,6 +33,10 @@ public def entryEnv (f : Func) (args : List Value) : Array Value :=
   (List.range args.length).foldl (fun e i => e.set! i args[i]!)
     (List.replicate f.nVals (.i32 0) |>.toArray)
 
+/-- Writing arguments does not change the number of allocated SSA slots. -/
+public theorem entryEnv_length (f : Func) (args : List Value) :
+    (entryEnv f args).size = f.nVals := Cfg.entryEnv_size f args
+
 /-- At a valid function index, `execFunc` enters the CFG with the initialized state. -/
 public theorem execFunc_entry (funcs : Array Func) (fid : FuncId) (f : Func)
     (fuel : CfgFuel) (args : List Value) (mem : ByteArray)

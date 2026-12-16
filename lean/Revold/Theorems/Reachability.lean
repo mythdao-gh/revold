@@ -45,8 +45,15 @@ public def Reaches (mi : Wasm.ModuleInst) (src : SourcePoint) (out : Exit) : Pro
                      Wasm.evalSeq fuel src.code mi src.state = .ret ws
   | .trapped t => Wasm.evalSeq fuel src.code mi src.state = .trap t
 
-/-- Only identical trap kinds are related; in particular, the current L0
-coarse division trap does not match SMIR `divByZero`. -/
+public theorem reaches_trap {mi : Wasm.ModuleInst} {src : SourcePoint} {t : Wasm.Trap}
+    (fuel : Nat) (h : Wasm.evalSeq fuel src.code mi src.state = .trap t) :
+    Reaches mi src (.trapped t) := ⟨fuel, h⟩
+
+public theorem reaches_ok {mi : Wasm.ModuleInst} {src : SourcePoint} {ws : Wasm.St}
+    (fuel : Nat) (h : Wasm.evalSeq fuel src.code mi src.state = .ok ws) :
+    Reaches mi src (.returned ws) := ⟨fuel, Or.inl h⟩
+
+/-- Only identical trap kinds are related. -/
 public inductive TrapMatches : Wasm.Trap → Trap → Prop where
   | divByZero : TrapMatches .divByZero .divByZero
   | intOverflow : TrapMatches .intOverflow .intOverflow

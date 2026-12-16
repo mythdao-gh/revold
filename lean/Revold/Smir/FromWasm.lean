@@ -8,13 +8,14 @@ label points at the after-block, a `loop` label at the loop header (the
 back edge). Every translation function is `Option`-valued: `none` means a
 translation *refusal*, never a miscompilation.
 
-Termination: `goSeq` is fuel-bounded, with fuel set from the instruction
-tree size (`wasmTreeSize`), so any well-formed body translates.
+Termination: `goSeq` is fuel-bounded. Exceeding the fixed translation
+budget is a refusal.
 
 Refusals (documented, by design):
 - `br`/`return_` must end their sequence (no dead code after).
-- Branches/joins carry no values (block params stay empty); value-carrying
-  joins are a validation-level extension.
+- Block parameters stay empty. An explicit branch must reach its label
+  with the label's original stack IDs. Multiple incoming edges must agree
+  on the stack IDs; joins requiring distinct IDs are refused.
 - `brTable`, `call`, `callIndirect`: refused here; they arrive with the
   muxed lowering (Phase 2).
 - `loop` requires a static trip bound from `boundsSupply` (validation
@@ -45,6 +46,8 @@ public structure T where
   closed : Bool := false
   /-- finished blocks (id, block) — in close order -/
   done : List (Nat × Block) := []
+  /-- Targets of explicit `br` instructions emitted so far -/
+  branchTargets : List BlockId := []
   /-- static trip bounds, popped one per `loop` encountered -/
   boundsSupply : List Nat := []
   /-- loop bounds collected so far (reversed) -/
@@ -106,18 +109,30 @@ instance : Inhabited T := ⟨{}⟩
   | .i64Const v =>
     some { t with nextVal := t.nextVal + 1, stack := t.nextVal :: t.stack,
                   cur := t.cur.push (.const64 v t.nextVal) }
-  | .i32Bin op | .i64Bin op =>
+  | .i32Bin op =>
     match pop2 t.stack with
     | none => none
     | some (x, y, rest) =>
       some { t with nextVal := t.nextVal + 1, stack := t.nextVal :: rest,
                     cur := t.cur.push (.bin (transBinOp op) x y t.nextVal) }
-  | .i32Eqz | .i64Eqz =>
+  | .i64Bin op =>
+    match pop2 t.stack with
+    | none => none
+    | some (x, y, rest) =>
+      some { t with nextVal := t.nextVal + 1, stack := t.nextVal :: rest,
+                    cur := t.cur.push (.bin64 (transBinOp op) x y t.nextVal) }
+  | .i32Eqz =>
     match pop t.stack with
     | none => none
     | some (x, rest) =>
       some { t with nextVal := t.nextVal + 1, stack := t.nextVal :: rest,
                     cur := t.cur.push (.eqz x t.nextVal) }
+  | .i64Eqz =>
+    match pop t.stack with
+    | none => none
+    | some (x, rest) =>
+      some { t with nextVal := t.nextVal + 1, stack := t.nextVal :: rest,
+                    cur := t.cur.push (.eqz64 x t.nextVal) }
   | .i32Load offset =>
     match pop t.stack with
     | none => none
@@ -143,16 +158,34 @@ visited per function. Exceeding it is a translation *refusal*, not a
 miscompilation (real compilers have resource limits too). -/
 public def wasmFuelBudget : Nat := 1048576
 
+/-- Explicit `br` edges must preserve these stack IDs. -/
+public structure Label where
+  target : BlockId
+  stack : List ValId
+
+/-- Pick the continuation stack. With empty block parameters, two live
+predecessors must have identical stack IDs. A closed arm contributes no
+fallthrough edge. -/
+def mergeStacks (left right : Option (List ValId)) (fallback : List ValId) :
+    Option (List ValId) :=
+  match left, right with
+  | some xs, some ys => if xs == ys then some xs else none
+  | some xs, none | none, some xs => some xs
+  | none, none => some fallback
+
+def fallthroughStack (t : T) : Option (List ValId) :=
+  if t.closed then none else some t.stack
+
 /-- Translate an instruction sequence.
 
-`labels` is the label stack, innermost first: each entry is
-`(targetBlockId, isLoop)` — a `block` label targets its after-block, a
-`loop` label targets its header (the back edge).
+`labels` is the label stack, innermost first. A `block` label targets its
+exit, and a `loop` label targets its header. Each records the stack IDs
+an explicit branch must supply, since branches do not bind parameters.
 
 On normal completion (no `br`/`return_` at the end), the current block is
 left open for the caller's fallthrough. If the sequence ended in a branch,
 `closed` is set and the caller must start a fresh block. -/
-public def goSeq (fuel : Nat) (t : T) (labels : List (BlockId × Bool))
+public def goSeq (fuel : Nat) (t : T) (labels : List Label)
     (ins : List Wasm.Instr) : Option T :=
   match fuel with
   | 0 => none
@@ -162,14 +195,16 @@ public def goSeq (fuel : Nat) (t : T) (labels : List (BlockId × Bool))
     | .block body :: rest =>
       let afterId := t.nextBlock
       match goSeq fuel' { t with nextBlock := afterId + 1 }
-          ((afterId, false) :: labels) body.toList with
+          (⟨afterId, t.stack⟩ :: labels) body.toList with
       | none => none
       | some t2 =>
-        -- if the body branched away, the after-block starts fresh;
-        -- otherwise close with the fallthrough jump
-        let t3 : T := if t2.closed then t2.start afterId
-                      else (t2.close (.jmp afterId [])).start afterId
-        goSeq fuel' t3 labels rest
+        let branchStack := if t2.branchTargets.contains afterId then some t.stack else none
+        match mergeStacks (fallthroughStack t2) branchStack t.stack with
+        | none => none
+        | some stack =>
+          let t3 := if t2.closed then t2.start afterId
+                    else (t2.close (.jmp afterId [])).start afterId
+          goSeq fuel' { t3 with stack := stack } labels rest
     | .loop body :: rest =>
       match t.boundsSupply with
       | [] => none
@@ -179,7 +214,7 @@ public def goSeq (fuel : Nat) (t : T) (labels : List (BlockId × Bool))
         let t0 : T := { t with nextBlock := afterId + 1, boundsSupply := supply,
                                loopBoundsRev := (headerId, bound) :: t.loopBoundsRev }
         let t1 := (t0.close (.jmp headerId [])).start headerId
-        match goSeq fuel' t1 ((headerId, true) :: labels) body.toList with
+        match goSeq fuel' t1 (⟨headerId, t.stack⟩ :: labels) body.toList with
         | none => none
         | some t2 =>
           let t3 : T := if t2.closed then t2.start afterId
@@ -194,20 +229,31 @@ public def goSeq (fuel : Nat) (t : T) (labels : List (BlockId × Bool))
         let afterId := t.nextBlock + 2
         let t0 : T := { t with nextBlock := afterId + 1, stack := stackRest }
         let t1 := (t0.close (.brIf cond thenId [] elseId [])).start thenId
-        match goSeq fuel' t1 ((afterId, false) :: labels) tbody.toList with
+        let armLabels := ⟨afterId, stackRest⟩ :: labels
+        match goSeq fuel' t1 armLabels tbody.toList with
         | none => none
         | some t2 =>
           let t3 : T := if t2.closed then t2.start elseId
                         else (t2.close (.jmp afterId [])).start elseId
-          match goSeq fuel' t3 ((afterId, false) :: labels) ebody.toList with
+          -- Compile the else arm from the incoming stack. Keep the SSA and
+          -- block counters from the then arm so allocated IDs are distinct.
+          match goSeq fuel' { t3 with stack := stackRest } armLabels ebody.toList with
           | none => none
           | some t4 =>
-            let t5 : T := if t4.closed then t4.start afterId
+            match mergeStacks (fallthroughStack t2) (fallthroughStack t4) stackRest with
+            | none => none
+            | some stack =>
+              if t4.branchTargets.contains afterId && stack != stackRest then none
+              else
+                let t5 := if t4.closed then t4.start afterId
                           else (t4.close (.jmp afterId [])).start afterId
-            goSeq fuel' t5 labels rest
+                goSeq fuel' { t5 with stack := stack } labels rest
     | .br k :: rest =>
       match rest, labels[k]? with
-      | [], some (targetId, _) => some (t.close (.jmp targetId []))
+      | [], some label =>
+        if t.stack == label.stack then
+          some ({ t with branchTargets := label.target :: t.branchTargets }.close (.jmp label.target []))
+        else none
       | _, _ => none
     | .return_ :: rest =>
       match rest with
@@ -220,6 +266,23 @@ public def goSeq (fuel : Nat) (t : T) (labels : List (BlockId × Bool))
       match goInstr t instr with
       | none => none
       | some t1 => goSeq fuel' t1 labels rest
+
+/-- On a linear head, the CFG emitter just appends one instruction. -/
+public theorem goSeq_linear (fuel : Nat) (t : T) (labels : List Label)
+    (i : Wasm.Instr) (rest : List Wasm.Instr) (hi : i.linear = true) :
+    goSeq (fuel + 1) t labels (i :: rest) =
+      match goInstr t i with
+      | none => none
+      | some t' => goSeq fuel t' labels rest := by
+  cases i <;> simp only [Wasm.Instr.linear, Bool.false_eq_true] at hi <;> rw [goSeq] <;> first | rfl | simp
+
+public theorem goSeq_nil (fuel : Nat) (t : T) (labels : List Label) :
+    goSeq (fuel + 1) t labels [] = some t := by
+  rw [goSeq]
+
+public theorem goSeq_zero (t : T) (labels : List Label) (code : List Wasm.Instr) :
+    goSeq 0 t labels code = none := by
+  rw [goSeq]
 
 /-! ## Block assembly and function/module translation -/
 
@@ -269,6 +332,37 @@ public def transFunc (bounds : List Nat) (ft : Wasm.FuncType) (f : Wasm.Func) : 
            , blocks := blocks
            , loopBounds := t'.loopBoundsRev.reverse }
 
+/-- A refusal by the emitter is a refusal by the function translator. -/
+public theorem transFunc_refused (bounds : List Nat) (ft : Wasm.FuncType) (wf : Wasm.Func)
+    (h : goSeq wasmFuelBudget { boundsSupply := bounds } [] wf.body.toList = none) :
+    transFunc bounds ft wf = none := by
+  simp only [transFunc, h]
+
+/-- A linear body starting at function entry emits no other blocks. Given
+its emitter result, recover the exact function that `transFunc` returns. -/
+public theorem transFunc_one_block (bounds : List Nat) (ft : Wasm.FuncType)
+    (wf : Wasm.Func) (t : T)
+    (emitted : goSeq wasmFuelBudget { boundsSupply := bounds } [] wf.body.toList = some t)
+    (hclosed : t.closed = false) (hid : t.curId = 0) (hdone : t.done = [])
+    (hloops : t.loopBoundsRev = []) :
+    transFunc bounds ft wf =
+      some { signature := transFuncTy ft, nVals := t.nextVal, entry := 0,
+             blocks := #[⟨[], t.cur, .ret t.stack.reverse⟩], loopBounds := [] } := by
+  have seen : (((Array.replicate (max 0 0 + 1) false).setIfInBounds 0 true).all (fun b => b) 0 1) = true := by
+    apply Array.all_iff_forall.mpr
+    intro i _ hi
+    have : i = 0 := by omega
+    subst i
+    rfl
+  unfold transFunc
+  rw [emitted]
+  simp only [hclosed, Bool.false_eq_true, ite_false]
+  have hblocks : (T.close t (.ret t.stack.reverse)).done = [(0, ⟨[], t.cur, .ret t.stack.reverse⟩)] := by
+    change (t.curId, _) :: t.done = _
+    rw [hid, hdone]
+  rw [hblocks]
+  simp [T.close, hloops, assemble, seen]
+
 /-- The first forward join does not alias the entry block. -/
 public theorem transFunc_empty_block (bounds : List Nat) (ft : Wasm.FuncType)
     (typeIdx : Nat) :
@@ -281,7 +375,8 @@ public theorem transFunc_empty_block (bounds : List Nat) (ft : Wasm.FuncType)
     intro i _ hi
     have : i = 0 ∨ i = 1 := by omega
     rcases this with rfl | rfl <;> rfl
-  simp [transFunc, wasmFuelBudget, goSeq, T.close, T.start, assemble, hseen]
+  simp [transFunc, wasmFuelBudget, goSeq, T.close, T.start, assemble, hseen,
+    mergeStacks, fallthroughStack]
 
 /-- Translate a whole module. Fails (`none`) if any function is refused
 (or lacks a valid type index). -/

@@ -117,7 +117,7 @@ the L0 trapping conventions (divisor zero; signed `INT_MIN / -1`). -/
     | .xor => .val (.i32 (a ^^^ b))
     | .shl => .val (.i32 (a <<< (b % 32)))
     | .shrU => .val (.i32 (a >>> (b % 32)))
-    | .shrS => .val (.i32 ((shrS64 (a.toUInt64) ((b % 32).toUInt64)).toUInt32))
+    | .shrS => .val (.i32 ((a.toInt32 >>> (b % 32).toInt32).toUInt32))
   | .i64 a, .i64 b =>
     match op with
     | .add => .val (.i64 (a + b))
@@ -165,14 +165,24 @@ the L0 trapping conventions (divisor zero; signed `INT_MIN / -1`). -/
   | .const64 v dst => .ok { st with env := st.env.set! dst (.i64 v) }
   | .bin op x y dst =>
     match st.env[x]?, st.env[y]? with
-    | some vx, some vy =>
-      match evalBin op vx vy with
+    | some (.i32 a), some (.i32 b) =>
+      match evalBin op (.i32 a) (.i32 b) with
+      | .val v => .ok { st with env := st.env.set! dst v }
+      | .trap t => .error t
+    | _, _ => .error .unreachable
+  | .bin64 op x y dst =>
+    match st.env[x]?, st.env[y]? with
+    | some (.i64 a), some (.i64 b) =>
+      match evalBin op (.i64 a) (.i64 b) with
       | .val v => .ok { st with env := st.env.set! dst v }
       | .trap t => .error t
     | _, _ => .error .unreachable
   | .eqz x dst =>
     match st.env[x]? with
     | some (.i32 v) => .ok { st with env := st.env.set! dst (.i32 (if v == 0 then 1 else 0)) }
+    | _ => .error .unreachable
+  | .eqz64 x dst =>
+    match st.env[x]? with
     | some (.i64 v) => .ok { st with env := st.env.set! dst (.i32 (if v == 0 then 1 else 0)) }
     | _ => .error .unreachable
   | .load offset addr dst =>
@@ -185,15 +195,10 @@ the L0 trapping conventions (divisor zero; signed `INT_MIN / -1`). -/
     | _ => .error .unreachable
   | .store offset addr src =>
     match st.env[addr]?, st.env[src]? with
-    | some (.i32 a), some v =>
-      let val : UInt32 :=
-        match v with
-        | .i32 x => x
-        | .i64 x => x.toUInt32
-        | _ => 0
+    | some (.i32 a), some (.i32 v) =>
       let ea := a.toNat + offset
       if ea + 4 ≤ st.mem.size then
-        .ok { st with mem := writeU32Le st.mem ea val }
+        .ok { st with mem := writeU32Le st.mem ea v }
       else .error .outOfBounds
     | _, _ => .error .unreachable
 
