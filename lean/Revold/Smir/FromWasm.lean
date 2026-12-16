@@ -168,15 +168,39 @@ public structure Label where
 /-- Pick the continuation stack. With empty block parameters, two live
 predecessors must have identical stack IDs. A closed arm contributes no
 fallthrough edge. -/
-def mergeStacks (left right : Option (List ValId)) (fallback : List ValId) :
+@[expose] public def mergeStacks (left right : Option (List ValId)) (fallback : List ValId) :
     Option (List ValId) :=
   match left, right with
   | some xs, some ys => if xs == ys then some xs else none
   | some xs, none | none, some xs => some xs
   | none, none => some fallback
 
-def fallthroughStack (t : T) : Option (List ValId) :=
+@[expose] public def fallthroughStack (t : T) : Option (List ValId) :=
   if t.closed then none else some t.stack
+
+/-- Every live predecessor of a successful empty-parameter join supplies
+exactly the chosen stack. A closed predecessor has no such obligation. -/
+public theorem mergeStacks_agree {left right : Option (List ValId)}
+    {fallback joined : List ValId} (h : mergeStacks left right fallback = some joined) :
+    (∀ xs, left = some xs → xs = joined) ∧ (∀ ys, right = some ys → ys = joined) := by
+  cases left <;> cases right <;> simp only [mergeStacks] at h <;>
+    first
+    | cases h; simp
+    | split at h
+      · rename_i equal
+        have eq := beq_iff_eq.mp equal
+        cases h
+        subst eq
+        simp
+      · contradiction
+
+/-- The chosen join stack is one of the incoming stacks, or the fallback
+if neither predecessor falls through. -/
+public theorem mergeStacks_member {left right : Option (List ValId)}
+    {fallback joined : List ValId} (h : mergeStacks left right fallback = some joined) :
+    left = some joined ∨ right = some joined ∨ joined = fallback := by
+  cases left <;> cases right <;> simp only [mergeStacks] at h <;>
+    first | (cases h; simp) | (split at h <;> first | contradiction | (cases h; simp))
 
 /-- Translate an instruction sequence.
 
@@ -187,7 +211,7 @@ an explicit branch must supply, since branches do not bind parameters.
 On normal completion (no `br`/`return_` at the end), the current block is
 left open for the caller's fallthrough. If the sequence ended in a branch,
 `closed` is set and the caller must start a fresh block. -/
-public def goSeq (fuel : Nat) (t : T) (labels : List Label)
+@[expose] public def goSeq (fuel : Nat) (t : T) (labels : List Label)
     (ins : List Wasm.Instr) : Option T :=
   match fuel with
   | 0 => none
@@ -296,9 +320,63 @@ public theorem goInstr_allocation {t u : T} {i : Wasm.Instr} (h : goInstr t i = 
     first | contradiction | (cases h; exact ⟨rfl, rfl, rfl, rfl, rfl⟩) |
       (split at h <;> first | contradiction | (cases h; exact ⟨rfl, rfl, rfl, rfl, rfl⟩))
 
+/-- Linear emission only depends on the live stack and the destination
+counter. Replay it in a fresh accumulator to recover the single emitted
+instruction independently of the already emitted block prefix. -/
+public theorem goInstr_isolate {t u : T} {i : Wasm.Instr} (h : goInstr t i = some u) :
+    ∃ isolated op, goInstr { stack := t.stack, nextVal := t.nextVal } i = some isolated ∧
+      isolated.cur = #[op] ∧ isolated.stack = u.stack ∧ u.cur = t.cur.push op ∧
+      ((∀ id ∈ t.stack, id < t.nextVal) → ∀ id ∈ u.stack, id < u.nextVal) := by
+  have pushLt {ids : List ValId} (sub : ∀ id ∈ ids, id ∈ t.stack)
+      (fresh : ∀ id ∈ t.stack, id < t.nextVal) :
+      ∀ id ∈ t.nextVal :: ids, id < t.nextVal + 1 := by
+    intro id hm
+    rcases List.mem_cons.mp hm with rfl | hm
+    · exact Nat.lt_succ_self _
+    · exact Nat.lt_succ_of_lt (fresh id (sub id hm))
+  cases i with
+  | i32Const | i64Const =>
+    cases h
+    exact ⟨_, _, rfl, rfl, rfl, rfl, pushLt (fun _ m => m)⟩
+  | i32Eqz | i64Eqz | i32Load =>
+    cases hs : t.stack with
+    | nil => simp [goInstr, hs, pop] at h
+    | cons a tl =>
+      simp only [goInstr, hs, pop, Option.some.injEq] at h
+      subst u
+      refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+      rotate_left 2
+      · simp only [goInstr, pop]; rfl
+      · rfl
+      · rfl
+      · rfl
+      · intro fresh
+        exact pushLt (fun _ hm => hs ▸ List.mem_cons_of_mem a hm) (fun id hm => fresh id (hs ▸ hm))
+  | i32Bin | i64Bin | i32Store =>
+    cases hs : t.stack with
+    | nil => simp [goInstr, hs, pop2, pop] at h
+    | cons b tl =>
+      cases tl with
+      | nil => simp [goInstr, hs, pop2, pop] at h
+      | cons a tail =>
+        simp only [goInstr, hs, pop2, pop, Option.some.injEq] at h
+        subst u
+        have sub : ∀ id ∈ tail, id ∈ t.stack := fun id hm =>
+          hs ▸ List.mem_cons_of_mem b (List.mem_cons_of_mem a hm)
+        refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+        rotate_left 2
+        · simp only [goInstr, pop2, pop]; rfl
+        · rfl
+        · rfl
+        · rfl
+        · intro fresh
+          have hf : ∀ id ∈ t.stack, id < t.nextVal := fun id hm => fresh id (hs ▸ hm)
+          first | exact pushLt sub hf | exact fun id hm => Nat.lt_succ_of_lt (hf id (sub id hm))
+  | _ => simp [goInstr] at h
+
 /-- IDs already reserved when starting a sequence never get reallocated.
 This relation includes both value IDs and block IDs. -/
-public def AllocationLe (t u : T) : Prop :=
+@[expose] public def AllocationLe (t u : T) : Prop :=
   t.nextVal ≤ u.nextVal ∧ t.nextBlock ≤ u.nextBlock
 
 private theorem AllocationLe.refl (t : T) : AllocationLe t t := ⟨Nat.le_refl _, Nat.le_refl _⟩
@@ -407,6 +485,406 @@ public theorem goSeq_allocation (fuel : Nat) (t u : T) (labels : List Label)
         case callIndirect => rw [goSeq] at h; contradiction
         case brTable => rw [goSeq] at h; contradiction
 
+private def DoneAt (t : T) (id : BlockId) : Prop := id ∈ t.done.map Prod.fst
+
+/-- The finished blocks occupy distinct allocated IDs. An open block owns
+an allocated ID distinct from every finished block. -/
+public structure BlockAllocation (t : T) : Prop where
+  unique : (t.done.map Prod.fst).Nodup
+  allocated : ∀ id ∈ t.done.map Prod.fst, id < t.nextBlock
+  current : t.curId < t.nextBlock
+  fresh : t.closed = false → t.curId ∉ t.done.map Prod.fst
+
+/-- A sequence may finish its incoming block and newly allocated blocks,
+but must leave all other reserved IDs available for its caller. -/
+private def Reserved (t : T) (id : BlockId) : Prop :=
+  id < t.nextBlock ∧ id ≠ t.curId ∧ ¬ DoneAt t id
+
+private def LeavesReserved (t u : T) : Prop := ∀ id, Reserved t id → Reserved u id
+
+private theorem LeavesReserved.trans {t u v : T} (h : LeavesReserved t u)
+    (h' : LeavesReserved u v) : LeavesReserved t v := fun id free => h' id (h id free)
+
+private theorem BlockAllocation.newSlot {t : T} (h : BlockAllocation t) (extra off : Nat)
+    (lt : off < extra) : Reserved { t with nextBlock := t.nextBlock + extra } (t.nextBlock + off) :=
+  ⟨Nat.add_lt_add_left lt _,
+    fun eq => Nat.not_le_of_lt h.current (eq ▸ Nat.le_add_right _ _),
+    fun mem => Nat.not_le_of_lt (h.allocated _ mem) (Nat.le_add_right _ _)⟩
+
+private theorem reserve_keeps (t : T) (extra : Nat) :
+    LeavesReserved t { t with nextBlock := t.nextBlock + extra } :=
+  fun _ h => ⟨Nat.lt_of_lt_of_le h.1 (Nat.le_add_right _ _), h.2⟩
+
+private theorem BlockAllocation.close {t : T} (h : BlockAllocation t)
+    (openBlock : t.closed = false) (term : Terminator) : BlockAllocation (t.close term) where
+  unique := List.nodup_cons.mpr ⟨h.fresh openBlock, h.unique⟩
+  allocated := by
+    intro id hm
+    rcases List.mem_cons.mp hm with rfl | hm
+    · exact h.current
+    · exact h.allocated id hm
+  current := h.current
+  fresh := by intro e; contradiction
+
+private theorem BlockAllocation.start {t : T} {id : BlockId} (h : BlockAllocation t)
+    (room : id < t.nextBlock) (absent : ¬ DoneAt t id) : BlockAllocation (t.start id) :=
+  ⟨h.unique, h.allocated, room, fun _ => absent⟩
+
+private theorem BlockAllocation.reserve {t : T} (h : BlockAllocation t) (extra : Nat) :
+    BlockAllocation { t with nextBlock := t.nextBlock + extra } :=
+  ⟨h.unique, fun id hm => Nat.lt_of_lt_of_le (h.allocated id hm) (Nat.le_add_right _ _),
+    Nat.lt_of_lt_of_le h.current (Nat.le_add_right _ _), h.fresh⟩
+
+private def T.closeIfOpen (t : T) (term : Terminator) : T :=
+  if t.closed then t else t.close term
+
+private theorem BlockAllocation.closeIfOpen {t : T} (h : BlockAllocation t)
+    (term : Terminator) : BlockAllocation (t.closeIfOpen term) := by
+  unfold T.closeIfOpen
+  split
+  · exact h
+  · rename_i notClosed
+    have openBlock : t.closed = false := by
+      cases hc : t.closed with
+      | false => rfl
+      | true => exact (notClosed hc).elim
+    exact h.close openBlock term
+
+private theorem closeIfOpen_absent {t : T} {id : BlockId} (different : id ≠ t.curId)
+    (absent : ¬ DoneAt t id) (term : Terminator) : ¬ DoneAt (t.closeIfOpen term) id := by
+  unfold T.closeIfOpen
+  split
+  · exact absent
+  · exact fun h => (List.mem_cons.mp h).elim different absent
+
+private theorem close_keeps (t : T) (term : Terminator) : LeavesReserved t (t.close term) := by
+  intro id h
+  exact ⟨h.1, h.2.1, fun hm => (List.mem_cons.mp hm).elim h.2.1 h.2.2⟩
+
+private theorem closed_alloc {t : T} (h : BlockAllocation t) (term : Terminator) :
+    BlockAllocation (t.closeIfOpen term) ∧ LeavesReserved t (t.closeIfOpen term) := by
+  refine ⟨h.closeIfOpen term, ?_⟩
+  unfold T.closeIfOpen
+  split
+  · exact fun _ h => h
+  · exact close_keeps t term
+
+private theorem join_alloc {t : T} (h : BlockAllocation t) (dst : BlockId)
+    (term : Terminator) (stack : List ValId) (free : Reserved t dst) :
+    let u := if t.closed then t.start dst else (t.close term).start dst
+    BlockAllocation { u with stack := stack } ∧
+      ∀ id, id ≠ dst → Reserved t id → Reserved { u with stack := stack } id := by
+  have hc := closed_alloc h term
+  have alloc := hc.1.start (hc.2 dst free).1 (hc.2 dst free).2.2
+  have keep (id : Nat) (ne : id ≠ dst) (hi : Reserved t id) :
+      Reserved ((t.closeIfOpen term).start dst) id :=
+    ⟨(hc.2 id hi).1, ne, (hc.2 id hi).2.2⟩
+  have alloc' : BlockAllocation { ((t.closeIfOpen term).start dst) with stack := stack } :=
+    ⟨alloc.unique, alloc.allocated, alloc.current, alloc.fresh⟩
+  have keep' (id : BlockId) (ne : id ≠ dst) (hi : Reserved t id) :
+      Reserved { ((t.closeIfOpen term).start dst) with stack := stack } id := keep id ne hi
+  cases ch : t.closed <;> simpa [T.closeIfOpen, ch] using And.intro alloc' keep'
+
+private theorem goSeq_blockAllocation_aux (fuel : Nat) (t u : T) (labels : List Label)
+    (code : List Wasm.Instr) (h : goSeq fuel t labels code = some u)
+    (alloc : BlockAllocation t) (openBlock : t.closed = false) :
+    BlockAllocation u ∧ LeavesReserved t u := by
+  induction fuel generalizing t u labels code with
+  | zero => rw [goSeq_zero] at h; contradiction
+  | succ f ih =>
+    cases code with
+    | nil => rw [goSeq_nil] at h; cases h; exact ⟨alloc, fun _ r => r⟩
+    | cons i rest =>
+      by_cases linear : i.linear = true
+      · rw [goSeq_linear _ _ _ _ _ linear] at h
+        split at h
+        · contradiction
+        · next v hv =>
+          obtain ⟨_, hb, hc, ho, hd⟩ := goInstr_allocation hv
+          have vAlloc : BlockAllocation v := by
+            refine ⟨?_, ?_, ?_, ?_⟩
+            · simpa only [hd] using alloc.unique
+            · simpa only [hd, hb] using alloc.allocated
+            · simpa only [hc, hb] using alloc.current
+            · simpa only [hc, ho, hd] using alloc.fresh
+          have keep : LeavesReserved t v := by
+            intro id r
+            simpa only [Reserved, DoneAt, hb, hc, hd] using r
+          obtain ⟨a, k⟩ := ih _ _ _ _ h vAlloc (ho.trans openBlock)
+          exact ⟨a, keep.trans k⟩
+      · cases i <;> try simp [Wasm.Instr.linear] at linear
+        case block body =>
+          rw [goSeq] at h
+          dsimp only at h
+          split at h
+          · contradiction
+          · next v hv =>
+            split at h
+            · contradiction
+            · next stack _ =>
+              have ⟨a, keep⟩ := ih _ _ _ _ hv (alloc.reserve 1) openBlock
+              have free := keep t.nextBlock (alloc.newSlot 1 0 (by decide))
+              have joined := join_alloc a t.nextBlock (.jmp t.nextBlock []) stack free
+              obtain ⟨a', keep'⟩ := ih _ _ _ _ h joined.1 (by split <;> rfl)
+              refine ⟨a', fun id r => keep' id (joined.2 id ?_ (keep id (reserve_keeps t 1 id r)))⟩
+              exact Nat.ne_of_lt r.1
+        case loop body =>
+          rw [goSeq] at h
+          split at h
+          · contradiction
+          · next bound supply _ =>
+            dsimp only at h
+            split at h
+            · contradiction
+            · next v hv =>
+              let reserved : T := { t with nextBlock := t.nextBlock + 2, boundsSupply := supply, loopBoundsRev := (t.nextBlock, bound) :: t.loopBoundsRev }
+              have base : BlockAllocation reserved := by
+                let a := alloc.reserve 2
+                exact ⟨a.unique, a.allocated, a.current, a.fresh⟩
+              let term : Terminator := .jmp t.nextBlock []
+              have ca := base.close openBlock term
+              have free0 : Reserved reserved t.nextBlock := alloc.newSlot 2 0 (by decide)
+              have free1 : Reserved reserved (t.nextBlock + 1) := alloc.newSlot 2 1 (by decide)
+              have r0 := close_keeps reserved term _ free0
+              have head := ca.start r0.1 r0.2.2
+              have atHead (id : BlockId) (ne : id ≠ t.nextBlock) (r : Reserved reserved id) :
+                  Reserved ((reserved.close term).start t.nextBlock) id := by
+                have kept := close_keeps reserved term id r
+                exact ⟨kept.1, ne, kept.2.2⟩
+              obtain ⟨a, keep⟩ := ih _ _ _ _ hv head rfl
+              have endFree := keep _ (atHead _ (by simp) free1)
+              have joined := join_alloc a (t.nextBlock + 1) (.jmp (t.nextBlock + 1) []) v.stack endFree
+              have aj := joined.1
+              have kj := joined.2
+              have heq : (if v.closed then v.start (t.nextBlock + 1) else (v.close (.jmp (t.nextBlock + 1) [])).start (t.nextBlock + 1)).stack = v.stack := by split <;> rfl
+              simp only [← heq] at aj kj
+              obtain ⟨a', keep'⟩ := ih _ _ _ _ h aj (by split <;> rfl)
+              refine ⟨a', fun id r => keep' id (kj id ?_ (keep id (atHead id (Nat.ne_of_lt r.1) (reserve_keeps t 2 id r))))⟩
+              exact Nat.ne_of_lt (Nat.lt_trans r.1 (Nat.lt_succ_self _))
+        case if_ yes no =>
+          rw [goSeq] at h
+          split at h
+          · contradiction
+          · next cond incoming _ =>
+            dsimp only at h
+            split at h
+            · contradiction
+            · next v hv =>
+              split at h
+              · contradiction
+              · next w hw =>
+                split at h
+                · contradiction
+                · next stack _ =>
+                  split at h
+                  · contradiction
+                  · let y := t.nextBlock
+                    let n := t.nextBlock + 1
+                    let a := t.nextBlock + 2
+                    let reserved : T := { t with nextBlock := t.nextBlock + 3, stack := incoming }
+                    let term : Terminator := .brIf cond y [] n []
+                    have base : BlockAllocation reserved := by
+                      let al := alloc.reserve 3
+                      exact ⟨al.unique, al.allocated, al.current, al.fresh⟩
+                    have freeY : Reserved reserved y := alloc.newSlot 3 0 (by decide)
+                    have freeN : Reserved reserved n := alloc.newSlot 3 1 (by decide)
+                    have freeA : Reserved reserved a := alloc.newSlot 3 2 (by decide)
+                    have r0 := close_keeps reserved term _ freeY
+                    have head := (base.close openBlock term).start r0.1 r0.2.2
+                    have atYes (id : BlockId) (ne : id ≠ y) (r : Reserved reserved id) :
+                        Reserved ((reserved.close term).start y) id := by
+                      have kept := close_keeps reserved term id r
+                      exact ⟨kept.1, ne, kept.2.2⟩
+                    obtain ⟨av, kv⟩ := ih _ _ _ _ hv head rfl
+                    have jn := join_alloc av n (.jmp a []) incoming (kv n (atYes n (by simp [n, y]) freeN))
+                    obtain ⟨aw, kw⟩ := ih _ _ _ _ hw jn.1 (by split <;> rfl)
+                    have atElse (id : BlockId) (ny : id ≠ y) (nn : id ≠ n) (r : Reserved reserved id) : Reserved w id :=
+                      kw id (jn.2 id nn (kv id (atYes id ny r)))
+                    have ja := join_alloc aw a (.jmp a []) stack (atElse a (by simp [a, y]) (by simp [a, n]) freeA)
+                    obtain ⟨au, ku⟩ := ih _ _ _ _ h ja.1 (by split <;> rfl)
+                    refine ⟨au, fun id r => ku id (ja.2 id ?_ (atElse id (Nat.ne_of_lt r.1) ?_ (reserve_keeps t 3 id r)))⟩
+                    · exact Nat.ne_of_lt (Nat.lt_of_lt_of_le r.1 (Nat.le_add_right _ _))
+                    · exact Nat.ne_of_lt (Nat.lt_of_lt_of_le r.1 (Nat.le_add_right _ _))
+        case br k =>
+          cases rest with
+          | cons => simp [goSeq] at h
+          | nil =>
+            cases hl : labels[k]? with
+            | none => simp [goSeq, hl] at h
+            | some label =>
+              by_cases he : (t.stack == label.stack) = true
+              · simp only [goSeq, hl, he, ite_true, Option.some.injEq] at h
+                subst u
+                have a := alloc.close openBlock (.jmp label.target [])
+                exact ⟨⟨a.unique, a.allocated, a.current, a.fresh⟩, close_keeps t _⟩
+              · simp [goSeq, hl, he] at h
+        case return_ =>
+          cases rest with
+          | cons => simp [goSeq] at h
+          | nil =>
+            rw [goSeq] at h
+            cases h
+            exact ⟨alloc.close openBlock _, close_keeps t _⟩
+        case call => rw [goSeq] at h; contradiction
+        case callIndirect => rw [goSeq] at h; contradiction
+        case brTable => rw [goSeq] at h; contradiction
+
+/-- A successful translation from an open block preserves block ownership. -/
+public theorem goSeq_blockAllocation (fuel : Nat) (t u : T) (labels : List Label)
+    (code : List Wasm.Instr) (h : goSeq fuel t labels code = some u)
+    (alloc : BlockAllocation t) (openBlock : t.closed = false) : BlockAllocation u :=
+  (goSeq_blockAllocation_aux fuel t u labels code h alloc openBlock).1
+
+/-- Live stack IDs all precede the next value allocation. -/
+@[expose] public def StackAllocated (t : T) : Prop := ∀ id ∈ t.stack, id < t.nextVal
+
+private theorem StackAllocated.raise {t u : T} (valid : StackAllocated t)
+    (le : t.nextVal ≤ u.nextVal) (stack : u.stack = t.stack) : StackAllocated u := by
+  intro id hm
+  exact Nat.lt_of_lt_of_le (valid id (stack ▸ hm)) le
+
+public theorem fallthrough_eq {t : T} {ids : List ValId} (h : fallthroughStack t = some ids) :
+    ids = t.stack := by
+  unfold fallthroughStack at h
+  split at h
+  · contradiction
+  · exact (Option.some.inj h).symm
+
+private theorem fallthrough_allocated {t : T} {ids : List ValId}
+    (valid : StackAllocated t) (h : fallthroughStack t = some ids) :
+    ∀ id ∈ ids, id < t.nextVal := by
+  rw [fallthrough_eq h]
+  exact valid
+
+/-- Every successful sequence keeps all live SSA values inside the
+allocated environment; explicit branch requirements only accumulate. -/
+public theorem goSeq_stackAllocation (fuel : Nat) (t u : T) (labels : List Label)
+    (code : List Wasm.Instr) (h : goSeq fuel t labels code = some u)
+    (valid : StackAllocated t) :
+    StackAllocated u ∧ (∀ id ∈ t.branchTargets, id ∈ u.branchTargets) := by
+  induction fuel generalizing t u labels code with
+  | zero => rw [goSeq_zero] at h; contradiction
+  | succ f ih =>
+    cases code with
+    | nil => rw [goSeq_nil] at h; cases h; exact ⟨valid, fun _ hm => hm⟩
+    | cons i rest =>
+      by_cases linear : i.linear = true
+      · rw [goSeq_linear _ _ _ _ _ linear] at h
+        split at h
+        · contradiction
+        · next v hv =>
+          obtain ⟨_, _, _, _, _, _, hvalid⟩ := goInstr_isolate hv
+          obtain ⟨v', keep⟩ := ih _ _ _ _ h (hvalid valid)
+          refine ⟨v', fun id hm => keep id ?_⟩
+          cases i <;> simp only [goInstr] at hv <;>
+            first | contradiction | (cases hv; exact hm) |
+              (split at hv <;> first | contradiction | (cases hv; exact hm))
+      · cases i <;> try simp [Wasm.Instr.linear] at linear
+        case block body =>
+          rw [goSeq] at h
+          dsimp only at h
+          split at h
+          · contradiction
+          · next v hv =>
+            split at h
+            · contradiction
+            · next stack hm =>
+              obtain ⟨vv, keepv⟩ := ih _ _ _ _ hv valid
+              have vLe := (goSeq_allocation _ _ _ _ _ hv).1
+              have hstack : ∀ id ∈ stack, id < v.nextVal := by
+                rcases mergeStacks_member hm with live | branch | rfl
+                · exact fallthrough_allocated vv live
+                · split at branch
+                  · cases branch; exact fun id hi => Nat.lt_of_lt_of_le (valid id hi) vLe
+                  · contradiction
+                · exact fun id hi => Nat.lt_of_lt_of_le (valid id hi) vLe
+              have hstart : StackAllocated { (if v.closed then v.start t.nextBlock else (v.close (.jmp t.nextBlock [])).start t.nextBlock) with stack := stack } := by
+                unfold StackAllocated
+                split <;> exact hstack
+              obtain ⟨vu, keepu⟩ := ih _ _ _ _ h hstart
+              refine ⟨vu, fun id hi => keepu id ?_⟩
+              split <;> exact keepv id hi
+        case loop body =>
+          rw [goSeq] at h
+          split at h
+          · contradiction
+          · next bound supply _ =>
+            dsimp only at h
+            split at h
+            · contradiction
+            · next v hv =>
+              obtain ⟨vv, keepv⟩ := ih _ _ _ _ hv valid
+              have hstart : StackAllocated (if v.closed then v.start (t.nextBlock + 1) else (v.close (.jmp (t.nextBlock + 1) [])).start (t.nextBlock + 1)) := by
+                split <;> exact vv
+              obtain ⟨vu, keepu⟩ := ih _ _ _ _ h hstart
+              refine ⟨vu, fun id hi => keepu id ?_⟩
+              split <;> exact keepv id hi
+        case if_ yes no =>
+          rw [goSeq] at h
+          split at h
+          · contradiction
+          · next cond incoming hp =>
+            have hpop : t.stack = cond :: incoming := by
+              cases hs : t.stack <;> simp_all [pop]
+            have vin : ∀ id ∈ incoming, id < t.nextVal :=
+              fun id hm => valid id (hpop ▸ List.mem_cons_of_mem cond hm)
+            dsimp only at h
+            split at h
+            · contradiction
+            · next v hv =>
+              obtain ⟨vv, keepv⟩ := ih _ _ _ _ hv vin
+              have leV := (goSeq_allocation _ _ _ _ _ hv).1
+              split at h
+              · contradiction
+              · next w hw =>
+                let startElse := if v.closed then v.start (t.nextBlock + 1) else
+                  (v.close (.jmp (t.nextBlock + 2) [])).start (t.nextBlock + 1)
+                have eValid : StackAllocated { startElse with stack := incoming } := by
+                  intro id hm
+                  have room := Nat.lt_of_lt_of_le (vin id hm) leV
+                  dsimp only [startElse]
+                  split <;> exact room
+                obtain ⟨wv, keepw⟩ := ih _ _ _ _ hw eValid
+                have leW : v.nextVal ≤ w.nextVal := by
+                  have le := (goSeq_allocation _ _ _ _ _ hw).1
+                  split at le <;> exact le
+                split at h
+                · contradiction
+                · next stack hm =>
+                  split at h
+                  · contradiction
+                  · have hs : ∀ id ∈ stack, id < w.nextVal := by
+                      rcases mergeStacks_member hm with left | right | rfl
+                      · exact fun id hi => Nat.lt_of_lt_of_le (fallthrough_allocated vv left id hi) leW
+                      · exact fallthrough_allocated wv right
+                      · exact fun id hi => Nat.lt_of_lt_of_le (vin id hi) (Nat.le_trans leV leW)
+                    have av : StackAllocated { (if w.closed then w.start (t.nextBlock + 2) else (w.close (.jmp (t.nextBlock + 2) [])).start (t.nextBlock + 2)) with stack := stack } := by
+                      unfold StackAllocated
+                      split <;> exact hs
+                    obtain ⟨uv, keepu⟩ := ih _ _ _ _ h av
+                    refine ⟨uv, fun id hi => keepu id ?_⟩
+                    have inherited := keepw id (by split <;> exact keepv id hi)
+                    split <;> exact inherited
+        case br k =>
+          cases rest with
+          | cons => simp [goSeq] at h
+          | nil =>
+            cases hl : labels[k]? with
+            | none => simp [goSeq, hl] at h
+            | some label =>
+              by_cases he : (t.stack == label.stack) = true
+              · simp only [goSeq, hl, he, ite_true, Option.some.injEq] at h
+                subst u
+                exact ⟨valid, fun _ hi => List.mem_cons_of_mem _ hi⟩
+              · simp [goSeq, hl, he] at h
+        case return_ =>
+          cases rest with
+          | cons => simp [goSeq] at h
+          | nil => rw [goSeq] at h; cases h; exact ⟨valid, fun _ hi => hi⟩
+        case call => rw [goSeq] at h; contradiction
+        case callIndirect => rw [goSeq] at h; contradiction
+        case brTable => rw [goSeq] at h; contradiction
+
 /-! ## Block assembly and function/module translation -/
 
 /-- Place finished blocks at their ids. Refuses if ids are not dense. -/
@@ -510,6 +988,28 @@ public def transFunc (bounds : List Nat) (ft : Wasm.FuncType) (f : Wasm.Func) : 
            , entry := 0
            , blocks := blocks
            , loopBounds := t'.loopBoundsRev.reverse }
+
+/-- Recover the actual emitter state and assembled block list of a successful
+translation. In particular, no emitted block is overwritten at assembly. -/
+public theorem transFunc_layout (bounds : List Nat) (ft : Wasm.FuncType)
+    (wf : Wasm.Func) (f : Func) (translated : transFunc bounds ft wf = some f) :
+    ∃ t, goSeq wasmFuelBudget { boundsSupply := bounds } [] wf.body.toList = some t ∧
+      let final := if t.closed then t else t.close (.ret t.stack.reverse)
+      f.entry = 0 ∧ f.nVals = final.nextVal ∧ assemble final.done = some f.blocks ∧
+      (final.done.map Prod.fst).Nodup := by
+  unfold transFunc at translated
+  split at translated
+  · contradiction
+  · next t emitted =>
+    dsimp only at translated
+    split at translated
+    · contradiction
+    · next blocks assembled =>
+      cases translated
+      have initial : BlockAllocation { boundsSupply := bounds } :=
+        ⟨List.nodup_nil, by simp, Nat.zero_lt_succ _, by simp⟩
+      have halloc := goSeq_blockAllocation _ _ _ _ _ emitted initial rfl
+      exact ⟨t, emitted, rfl, rfl, assembled, (halloc.closeIfOpen _).unique⟩
 
 /-- A refusal by the emitter is a refusal by the function translator. -/
 public theorem transFunc_refused (bounds : List Nat) (ft : Wasm.FuncType) (wf : Wasm.Func)

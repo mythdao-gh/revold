@@ -53,6 +53,10 @@ public theorem reaches_ok {mi : Wasm.ModuleInst} {src : SourcePoint} {ws : Wasm.
     (fuel : Nat) (h : Wasm.evalSeq fuel src.code mi src.state = .ok ws) :
     Reaches mi src (.returned ws) := ⟨fuel, Or.inl h⟩
 
+public theorem reaches_ret {mi : Wasm.ModuleInst} {src : SourcePoint} {ws : Wasm.St}
+    (fuel : Nat) (h : Wasm.evalSeq fuel src.code mi src.state = .ret ws) :
+    Reaches mi src (.returned ws) := ⟨fuel, Or.inr h⟩
+
 /-- Only identical trap kinds are related. -/
 public inductive TrapMatches : Wasm.Trap → Trap → Prop where
   | divByZero : TrapMatches .divByZero .divByZero

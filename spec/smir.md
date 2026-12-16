@@ -13,8 +13,8 @@ Source of truth: `lean/Revold/Smir/Types.lean` (definition) and
 ## Compartments
 
 The `Revold.Smir` namespace imports nothing from `Revold.Wasm`. The L0→L1
-translation lives in `Revold.Smir.FromWasm` (planned) and is the only module
-allowed to name both vocabularies.
+translation lives in `Revold.Smir.FromWasm`. It and the cross-layer proofs
+name both vocabularies.
 
 ## Vocabulary
 
@@ -38,8 +38,8 @@ No floats, no SIMD, ever (they cannot enter at L0, so no layer needs them).
 |---|---|
 | `const32 v dst` | bind `dst := v` |
 | `const64 v dst` | bind `dst := v` |
-| `bin op x y dst` | `dst := op(x, y)`; trapping ops see below |
-| `eqz x dst` | `dst := (x == 0) as i32` |
+| `bin` / `bin64` `op x y dst` | i32 / i64 arithmetic; trapping ops see below |
+| `eqz` / `eqz64` `x dst` | i32 / i64 zero test; result is i32 |
 | `load off addr dst` | `dst := u32le(mem[addr+off..])`, traps OOB |
 | `store off addr src` | `mem[addr+off..] := u32le(src)`, traps OOB |
 
@@ -110,17 +110,16 @@ Together: `Spec_wasm f ⇔ Spec_smir (translate f)` for validated modules.
 
 ### Backward reachability in Lean
 
-`Theorems/Reachability.lean` relates a SMIR block entry to residual Wasm
-code and its runtime state through `Corresponds`: the designated operand
-slots are in bounds and agree with the Wasm stack, and memory agrees.
-`BackwardSimulation` supplies the local obligations: block lookup, replay
-of the selected successor’s Wasm continuation, and agreement on returns and
-body traps. Given those obligations and entry correspondence,
-`execFunc_complete` reconstructs an actual `Wasm.evalSeq` execution for
-every non-timeout SMIR result. It uses induction on SMIR fuel, not a static
-loop bound, and covers `jmp`, `brIf`, and `ret` with empty jump arguments.
-The obligations are discharged for a parameterless function containing
-only an empty Wasm block: the compiled entry jumps to a distinct join
-block, and the run returns at fuel 4. The general proof that `transFunc`
-supplies these obligations remains open, as do calls, value-carrying joins
-and full trap alignment.
+`Theorems/CompilerSites.lean` proves `transFunc_complete` for every
+successful `transFunc` translation. A non-timeout SMIR run from matching
+memory and an empty source operand stack has a `Wasm.evalSeq` witness with
+the same return values or exact trap kind. The caller does not supply a
+simulation, a certificate, or a validated loop bound.
+
+The compiler proof derives the block-entry sites and checks bounds,
+stack agreement, and lexical targets. `Theorems/ControlCfg.lean` replays
+certified edges by induction on target fuel. This includes loop restarts
+and branches through nested labels. It does not establish the forward
+direction or verify the interpreter against the WebAssembly standard.
+The translator still refuses calls, `br_table`, and joins that require
+block parameters.

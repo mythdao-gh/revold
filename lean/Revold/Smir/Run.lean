@@ -3,17 +3,17 @@ Revold L1: the SMIR block-CFG evaluator.
 
 Executes a whole `Func` over its block CFG: enter the entry block, run its
 straight-line instructions, dispatch on the terminator (jmp / brIf / switch
-/ call with continuation / ret). Fuel bounds the number of *terminator
-dispatches* (instruction runs are already fuel-free total functions), so
-evaluation is a total function and `.timeout` means "exceeded the static
-fuel bound" — for validated modules (validation obligation 5) the static
-bound `1 + Σ loopBounds` is never exceeded.
+/ call with continuation / ret). One unit of fuel is charged for each
+block entry and one for each terminator dispatch. A call-free return
+through N blocks needs 2*N fuel. A validated static fuel bound remains
+an open proof obligation.
 
 v1 simplifications (documented for the FMIR design review):
 - `call` runs the callee to completion (its own fuel), binds the callee's
   `ret` values to the caller's `dsts`, then continues at `cont` with
-  `contArgs` bound as the continuation block's parameters. Memory is shared
-  (one `ByteArray` in `St`); environments are per-frame.
+  `contArgs` bound as the continuation block's parameters. The current
+  call evaluator starts with empty callee memory and does not propagate
+  its final memory. The Wasm translator does not yet emit calls.
 - `callIndirect` dispatches through `Module.funcs` by value index; the type
   check is a validation property, not an execution check.
 - No global reads/writes yet (globals are constants in v1; mutable globals
@@ -66,8 +66,8 @@ An argument id must already be bound in `st.env` (SSA discipline). -/
   else none
 
 
-/-- Termination fuel for the CFG walker: one unit per terminator dispatch
-(including calls, which recurse with their own fuel). -/
+/-- Execution budget for the CFG walker: one unit each for block entry and
+terminator dispatch. -/
 public abbrev CfgFuel := Nat
 
 mutual
@@ -75,7 +75,7 @@ mutual
 /-- Run one block's straight-line body, then dispatch on its terminator.
 
 `blocks` is the function's block array; `funcs` the module's (for calls);
-`fuel` bounds terminator dispatches. The result is the function's outcome:
+`fuel` bounds block entries and terminator dispatches. The result is the function's outcome:
 `.ret vals` on return, `.trap t`, or `.timeout` on fuel exhaustion. -/
 @[expose] public def execBlock
     (blocks : Array Block) (funcs : Array Func) (fuel : CfgFuel)
