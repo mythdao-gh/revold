@@ -29,5 +29,6 @@ public import Revold.Theorems.Func
 public import Revold.Theorems.Reachability
 public import Revold.Theorems.Linear
 public import Revold.Theorems.WasmControl
+public import Revold.Theorems.WasmRank
 public import Revold.Theorems.ControlCfg
 public import Revold.Theorems.CompilerSites

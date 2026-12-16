@@ -19,6 +19,7 @@ this table honest — a row is `proven` only when its theorem exists and compile
 | CFG backward reachability | L1→L0 | `execBlock_complete`, `execFunc_complete` (Theorems/Reachability) | **proven under `BackwardSimulation` and entry correspondence**; the compiler-specific theorem below instead derives a static certificate |
 | Straight-line compiler completeness (returns and traps) | L1→L0 | `transFunc_linear_complete` (Theorems/Linear) | **proven, sorry-free** for actual `transFunc` output, with an empty source operand stack |
 | Source control replay | L0 | `evalSeq_of_le`, `Resumes.enterBlock`, `Resumes.enterLoop`, `Resumes.enterIf`, `Resumes.branch` (Theorems/WasmControl) | **proven, sorry-free**; used by `ControlCfg` to replay structured execution |
+| Source resumption rank | L0 | `ResumesAt` (Theorems/WasmRank) | **proven, sorry-free**; strict decrease at structured entry, branches, and fallthrough |
 | Compiler backward completeness (all accepted functions) | L1→L0 | `transFunc_certified`, `transFunc_complete` (Theorems/CompilerSites) | **proven, sorry-free**; matching values or exact trap for each non-timeout execution, from an empty source stack. No assumed simulation or loop bound. |
 | Translated empty Wasm block | L1→L0 | `transFunc_empty_block_complete`, `transFunc_empty_block_runs` (Theorems/Reachability) | **proven, sorry-free**; entry jumps to a distinct join block, returning at fuel 4 |
 | SMIR passes (fold/DCE/CSE) | L1 | per-pass preservation | not started |
