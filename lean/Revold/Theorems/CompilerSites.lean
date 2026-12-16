@@ -625,4 +625,42 @@ public theorem transFunc_complete (bounds : List Nat) (ft : Wasm.FuncType)
   exact ControlCfg.certified_execFunc_complete mi sites funcs fid f fuel args wf.body.toList ws res
     hf cert entry empty ran finished
 
+/-- For an accepted function, every finished Wasm run is reproduced by
+SMIR at a sufficient budget derived from the source fuel. This bound is
+not a validation of the declared loop bounds. -/
+public theorem transFunc_preserves (bounds : List Nat) (ft : Wasm.FuncType)
+    (wf : Wasm.Func) (f : Smir.Func) (funcs : Array Smir.Func) (fid fuel : Nat)
+    (args : List Smir.Value) (mi : Wasm.ModuleInst) (ws : Wasm.St) (out : Reachability.Exit)
+    (translated : Smir.FromWasm.transFunc bounds ft wf = some f)
+    (hf : funcs[fid]? = some f) (empty : ws.stack = [])
+    (sf : Nat) (source : Reachability.ReachesAt mi ⟨wf.body.toList, ws⟩ out sf)
+    (budget : 2 * Wasm.fuelWeight sf ≤ fuel) :
+    Reachability.ResultMatches out (Smir.execFunc funcs fid fuel args ws.mem) := by
+  obtain ⟨sites, cert, entry⟩ := transFunc_certified bounds ft wf f translated
+  exact ControlCfg.certified_execFunc_preserves mi sites funcs fid f fuel args wf.body.toList ws out
+    hf cert entry empty sf source budget
+
+/-- Equality of the observable outcomes of the two interpreters when each
+may use its own fuel. This makes no claim about support for rejected code. -/
+public theorem transFunc_equiv (bounds : List Nat) (ft : Wasm.FuncType)
+    (wf : Wasm.Func) (f : Smir.Func) (funcs : Array Smir.Func) (fid : Nat)
+    (args : List Smir.Value) (mi : Wasm.ModuleInst) (ws : Wasm.St) (res : Smir.Res)
+    (translated : Smir.FromWasm.transFunc bounds ft wf = some f)
+    (hf : funcs[fid]? = some f) (empty : ws.stack = []) (finished : res ≠ .timeout) :
+    (∃ fuel, Smir.execFunc funcs fid fuel args ws.mem = res) ↔
+    ∃ out, Reachability.Reaches mi ⟨wf.body.toList, ws⟩ out ∧ Reachability.ResultMatches out res := by
+  constructor
+  · rintro ⟨fuel, ran⟩
+    exact transFunc_complete bounds ft wf f funcs fid fuel args mi ws res translated hf empty ran finished
+  · rintro ⟨out, ⟨sf, source⟩, result⟩
+    have ran := transFunc_preserves bounds ft wf f funcs fid (2 * Wasm.fuelWeight sf) args mi ws out
+      translated hf empty sf source (Nat.le_refl _)
+    refine ⟨2 * Wasm.fuelWeight sf, ?_⟩
+    generalize Smir.execFunc funcs fid (2 * Wasm.fuelWeight sf) args ws.mem = actual at ran ⊢
+    cases result with
+    | returned w => cases ran; rfl
+    | trapped exactTrap =>
+      cases ran with
+      | trapped ranTrap => cases exactTrap <;> cases ranTrap <;> rfl
+
 end Revold.Theorems.CompilerSites

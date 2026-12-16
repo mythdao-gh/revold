@@ -37,13 +37,18 @@ public inductive Exit where
   | returned (state : Wasm.St)
   | trapped (trap : Wasm.Trap)
 
-/-- L0 realizes an exit at some fuel. Normal fallthrough and explicit
-return both count as successful function exits. -/
-public def Reaches (mi : Wasm.ModuleInst) (src : SourcePoint) (out : Exit) : Prop :=
-  ∃ fuel, match out with
+/-- L0 realizes an exit at the given fuel. Normal fallthrough and
+explicit return both count as successful function exits. -/
+@[expose] public def ReachesAt (mi : Wasm.ModuleInst) (src : SourcePoint) (out : Exit)
+    (fuel : Nat) : Prop :=
+  match out with
   | .returned ws => Wasm.evalSeq fuel src.code mi src.state = .ok ws ∨
                      Wasm.evalSeq fuel src.code mi src.state = .ret ws
   | .trapped t => Wasm.evalSeq fuel src.code mi src.state = .trap t
+
+/-- An exit realized at some source fuel. -/
+@[expose] public def Reaches (mi : Wasm.ModuleInst) (src : SourcePoint) (out : Exit) : Prop :=
+  ∃ fuel, ReachesAt mi src out fuel
 
 public theorem reaches_trap {mi : Wasm.ModuleInst} {src : SourcePoint} {t : Wasm.Trap}
     (fuel : Nat) (h : Wasm.evalSeq fuel src.code mi src.state = .trap t) :
@@ -85,7 +90,7 @@ public theorem replays_empty_block (mi : Wasm.ModuleInst) (rest : List Wasm.Inst
   intro out h
   obtain ⟨fuel, h⟩ := h
   refine ⟨fuel + 1, ?_⟩
-  cases out <;> simpa only [Wasm.evalSeq_empty_block] using h
+  cases out <;> simpa only [ReachesAt, Wasm.evalSeq_empty_block] using h
 
 /-- What the translation must establish after a successful block body.
 The successor is related at entry on the selected edge only. Both branch
