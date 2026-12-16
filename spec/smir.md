@@ -108,7 +108,7 @@ by `loopBounds`. The L0→L1 translation's preservation theorem is:
 
 Together: `Spec_wasm f ⇔ Spec_smir (translate f)` for validated modules.
 
-### Backward reachability in Lean
+### Interpreter equivalence in Lean
 
 `Theorems/CompilerSites.lean` proves `transFunc_complete` for every
 successful `transFunc` translation. A non-timeout SMIR run from matching
@@ -119,7 +119,15 @@ simulation, a certificate, or a validated loop bound.
 The compiler proof derives the block-entry sites and checks bounds,
 stack agreement, and lexical targets. `Theorems/ControlCfg.lean` replays
 certified edges by induction on target fuel. This includes loop restarts
-and branches through nested labels. It does not establish the forward
-direction or verify the interpreter against the WebAssembly standard.
-The translator still refuses calls, `br_table`, and joins that require
-block parameters.
+and branches through nested labels. `transFunc_preserves` proves the
+forward direction: a source exit at fuel `s` is reproduced by SMIR at
+fuel `2 * 3^s` or above. `transFunc_equiv` combines both directions when
+each interpreter may use its own fuel.
+
+`Theorems/TargetFuel.lean` proves that two fuel units per certified block
+visit suffice. A decreasing rank on reachable states bounds the visit
+count; loop declarations alone do not establish such a rank.
+
+These results compare the implemented interpreters, not the WebAssembly
+standard. The translator still refuses calls, `br_table`, and joins that
+require block parameters.

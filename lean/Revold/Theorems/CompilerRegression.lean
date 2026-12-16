@@ -37,6 +37,32 @@ private def zeroWord : ByteArray := ⟨#[0, 0, 0, 0]⟩
   | none => false
 #guard returnsNine loopCode [2] 32 14 zeroWord
 
+-- Each outer iteration resets the inner flag. The inner loop restarts
+-- once on each entry, and the outer loop also restarts once.
+private def nestedLoops : Array Wasm.Instr := #[
+  .loop #[.i32Const 0, .i32Const 0, .i32Store 0,
+    .loop #[.i32Const 0, .i32Load 0, .i32Eqz,
+      .if_ #[.i32Const 0, .i32Const 1, .i32Store 0, .br 1] #[]],
+    .i32Const 0, .i32Load 4, .i32Eqz,
+    .if_ #[.i32Const 0, .i32Const 1, .i32Store 4, .br 1] #[]],
+  .i32Const 9]
+
+private def zeroWords : ByteArray := ⟨#[0, 0, 0, 0, 0, 0, 0, 0]⟩
+
+#guard match Smir.FromWasm.transFunc [2, 2] ⟨[], [.i32]⟩ ⟨0, nestedLoops⟩ with
+  | some f => match Smir.execFunc #[f] 0 37 [] zeroWords with
+    | .timeout => true
+    | _ => false
+  | none => false
+#guard returnsNine nestedLoops [2, 2] 32 38 zeroWords
+
+-- Loop annotations alone are not termination evidence.
+#guard match Smir.FromWasm.transFunc [1] ⟨[], []⟩ ⟨0, #[.loop #[.br 0]]⟩ with
+  | some f => match Smir.execFunc #[f] 0 64 [] default with
+    | .timeout => true
+    | _ => false
+  | none => false
+
 private def agreesOnTrap (code : Array Wasm.Instr) (wt : Wasm.Trap) (mt : Smir.Trap) : Bool :=
   let wf : Wasm.Func := ⟨0, code⟩
   match Smir.FromWasm.transFunc [] ⟨[], []⟩ wf with
