@@ -28,6 +28,8 @@ public import Revold.Smir.Types
 
 namespace Revold.Smir.FromWasm
 
+set_option autoImplicit false
+
 /-! ## Translation state -/
 
 /-- Translation accumulator. Blocks are keyed by pre-allocated ids. -/
@@ -284,6 +286,127 @@ public theorem goSeq_zero (t : T) (labels : List Label) (code : List Wasm.Instr)
     goSeq 0 t labels code = none := by
   rw [goSeq]
 
+/-! ## Allocation invariants -/
+
+/-- Linear emission advances the value counter without changing the CFG. -/
+public theorem goInstr_allocation {t u : T} {i : Wasm.Instr} (h : goInstr t i = some u) :
+    u.nextVal = t.nextVal + 1 ∧ u.nextBlock = t.nextBlock ∧ u.curId = t.curId ∧
+    u.closed = t.closed ∧ u.done = t.done := by
+  cases i <;> simp only [goInstr] at h <;>
+    first | contradiction | (cases h; exact ⟨rfl, rfl, rfl, rfl, rfl⟩) |
+      (split at h <;> first | contradiction | (cases h; exact ⟨rfl, rfl, rfl, rfl, rfl⟩))
+
+/-- IDs already reserved when starting a sequence never get reallocated.
+This relation includes both value IDs and block IDs. -/
+public def AllocationLe (t u : T) : Prop :=
+  t.nextVal ≤ u.nextVal ∧ t.nextBlock ≤ u.nextBlock
+
+private theorem AllocationLe.refl (t : T) : AllocationLe t t := ⟨Nat.le_refl _, Nat.le_refl _⟩
+
+private theorem AllocationLe.trans {t u v : T}
+    (a : AllocationLe t u) (b : AllocationLe u v) : AllocationLe t v :=
+  ⟨Nat.le_trans a.1 b.1, Nat.le_trans a.2 b.2⟩
+
+private theorem AllocationLe.start_join (t : T) (dst : Nat) :
+    AllocationLe t (if t.closed then t.start dst else (t.close (.jmp dst [])).start dst) := by
+  split <;> exact ⟨Nat.le_refl _, Nat.le_refl _⟩
+
+/-- A successful emission can only advance the supply of fresh IDs. -/
+public theorem goSeq_allocation (fuel : Nat) (t u : T) (labels : List Label)
+    (code : List Wasm.Instr) (h : goSeq fuel t labels code = some u) : AllocationLe t u := by
+  induction fuel generalizing t u labels code with
+  | zero => rw [goSeq_zero] at h; contradiction
+  | succ f ih =>
+    cases code with
+    | nil =>
+      rw [goSeq_nil] at h
+      cases h
+      exact AllocationLe.refl _
+    | cons i rest =>
+      by_cases linear : i.linear = true
+      · rw [goSeq_linear _ _ _ _ _ linear] at h
+        split at h
+        · contradiction
+        · next t1 h1 =>
+          obtain ⟨hv, hb, _, _, _⟩ := goInstr_allocation h1
+          have ht : AllocationLe t t1 := ⟨hv ▸ Nat.le_succ _, hb ▸ Nat.le_refl _⟩
+          exact ht.trans (ih _ _ _ _ h)
+      · cases i <;> try simp [Wasm.Instr.linear] at linear
+        case block body =>
+          rw [goSeq] at h
+          dsimp only at h
+          split at h
+          · contradiction
+          · next t2 h2 =>
+            split at h
+            · contradiction
+            · next stack hs =>
+              let t3 := if t2.closed then t2.start t.nextBlock
+                        else (t2.close (.jmp t.nextBlock [])).start t.nextBlock
+              have ha : AllocationLe t {t with nextBlock := t.nextBlock + 1} :=
+                ⟨Nat.le_refl _, Nat.le_succ _⟩
+              have hb := ih _ _ _ _ h2
+              have hc : AllocationLe t2 {t3 with stack := stack} := AllocationLe.start_join _ _
+              exact (ha.trans hb).trans (hc.trans (ih _ _ _ _ h))
+        case loop body =>
+          rw [goSeq] at h
+          split at h
+          · contradiction
+          · next bound supply hs =>
+            dsimp only at h
+            split at h
+            · contradiction
+            · next t2 h2 =>
+              have hb := ih _ _ _ _ h2
+              apply AllocationLe.trans _ (AllocationLe.trans hb
+                (AllocationLe.trans (AllocationLe.start_join t2 (t.nextBlock + 1)) (ih _ _ _ _ h)))
+              exact ⟨Nat.le_refl _, Nat.le_add_right t.nextBlock 2⟩
+        case if_ yes no =>
+          rw [goSeq] at h
+          split at h
+          · contradiction
+          · next cond incoming hc =>
+            dsimp only at h
+            split at h
+            · contradiction
+            · next t2 h2 =>
+              split at h
+              · contradiction
+              · next t4 h4 =>
+                split at h
+                · contradiction
+                · next stack hm =>
+                  split at h
+                  · contradiction
+                  · have hb := ih _ _ _ _ h2
+                    have hd := ih _ _ _ _ h4
+                    have hf := ih _ _ _ _ h
+                    refine AllocationLe.trans ?_ (AllocationLe.trans hb
+                      (AllocationLe.trans ?_ (AllocationLe.trans hd (AllocationLe.trans ?_ hf))))
+                    · exact ⟨Nat.le_refl _, Nat.le_add_right t.nextBlock 3⟩
+                    · unfold AllocationLe
+                      split <;> exact ⟨Nat.le_refl _, Nat.le_refl _⟩
+                    · exact AllocationLe.start_join t4 (t.nextBlock + 2)
+        case br k =>
+          cases rest with
+          | cons => simp [goSeq] at h
+          | nil =>
+            cases hl : labels[k]? with
+            | none => simp [goSeq, hl] at h
+            | some label =>
+              by_cases he : (t.stack == label.stack) = true
+              · simp only [goSeq, hl, he, ite_true, Option.some.injEq] at h
+                subst u
+                exact AllocationLe.refl _
+              · simp [goSeq, hl, he] at h
+        case return_ =>
+          cases rest with
+          | cons => simp [goSeq] at h
+          | nil => rw [goSeq] at h; cases h; exact AllocationLe.refl _
+        case call => rw [goSeq] at h; contradiction
+        case callIndirect => rw [goSeq] at h; contradiction
+        case brTable => rw [goSeq] at h; contradiction
+
 /-! ## Block assembly and function/module translation -/
 
 /-- Place finished blocks at their ids. Refuses if ids are not dense. -/
@@ -293,6 +416,62 @@ public def assemble (done : List (Nat × Block)) : Option (Array Block) :=
   let placed := done.foldl (fun a p => a.set! p.1 p.2) (List.replicate n default |>.toArray)
   let seen := done.foldl (fun s p => s.set! p.1 true) (List.replicate n false |>.toArray)
   if seen.all (fun b => b) then some placed else none
+
+private theorem place_preserves_other (done : List (Nat × Block))
+    (initial : Array Block) (bid : Nat) (other : ∀ p ∈ done, p.1 ≠ bid) :
+    (done.foldl (fun a p => a.set! p.1 p.2) initial)[bid]? = initial[bid]? := by
+  induction done generalizing initial with
+  | nil => rfl
+  | cons p tail ih =>
+    rw [List.foldl_cons, ih _ (fun q h => other q (List.mem_cons_of_mem _ h)),
+      Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne]
+    exact other p (by simp)
+
+private theorem place_of_lookup (done : List (Nat × Block)) (initial : Array Block)
+    (bid : Nat) (block : Block) (room : bid < initial.size)
+    (found : (bid, block) ∈ done)
+    (unique : (done.map Prod.fst).Nodup) :
+    (done.foldl (fun a p => a.set! p.1 p.2) initial)[bid]? = some block := by
+  induction done generalizing initial with
+  | nil => simp at found
+  | cons p tail ih =>
+    have hu := List.nodup_cons.mp unique
+    rw [List.foldl_cons]
+    rcases List.mem_cons.mp found with rfl | htail
+    · rw [place_preserves_other]
+      · rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_self, ite_eq_left room]
+      · intro q hq eq
+        have hmem : q.1 ∈ tail.map Prod.fst := List.mem_map_of_mem hq
+        rw [eq] at hmem
+        exact hu.1 hmem
+    · apply ih _ _ htail hu.2
+      simpa only [Array.size_set!] using room
+
+private theorem place_capacity (done : List (Nat × Block)) (bid : Nat) (blk : Block)
+    (h : (bid, blk) ∈ done) : bid ≤ done.foldr (fun p m => max p.1 m) 0 := by
+  induction done with
+  | nil => simp at h
+  | cons p tail ih =>
+    rw [List.foldr_cons]
+    rcases List.mem_cons.mp h with rfl | hm
+    · exact Nat.le_max_left _ _
+    · exact Nat.le_trans (ih hm) (Nat.le_max_right _ _)
+
+/-- Assembling a list with distinct block identifiers preserves each emitted
+block at its own identifier. In particular, there is no default-block read
+at a certified edge. -/
+public theorem assemble_lookup (done : List (Nat × Block)) (blocks : Array Block)
+    (bid : BlockId) (blk : Block) (assembled : assemble done = some blocks)
+    (unique : (done.map Prod.fst).Nodup) (found : (bid, blk) ∈ done) :
+    blocks[bid]? = some blk := by
+  unfold assemble at assembled
+  dsimp only at assembled
+  split at assembled
+  · injection assembled with h
+    subst blocks
+    apply place_of_lookup _ _ _ _ _ found unique
+    simpa using Nat.lt_succ_of_le (place_capacity done bid blk found)
+  · contradiction
 
 /-- Map a Wasm value type to an SMIR type. -/
 public def transTy : Wasm.ValType → Ty
