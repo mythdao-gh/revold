@@ -46,7 +46,10 @@ only in the selected arm; this lowering refuses such addresses.
 `GuardedStore.publish` exposes the input bank and the selected output at
 distinct epochs. `published_exec` proves that satisfying constraints and
 balanced claims imply the exact FMIR result. A claim from the untaken
-store arm cannot substitute for the unchanged bank.
+store arm cannot substitute for the unchanged bank. `published_witness`
+proves that Clean’s witness generator satisfies the store constraints and
+that claims wired to the published banks balance. Witness generation
+preserves the inputs already bound in its seed.
 
 `CleanLowering.BankChannel` preallocates byte messages for the initial
 bank and its post-store snapshot. Messages are keyed by version and byte

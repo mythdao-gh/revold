@@ -3,6 +3,7 @@ module
 public import Clean.Gadgets.Conditional
 public import Clean.Gadgets.IsZero
 public import Revold.Circuit.BankChannel
+public import Revold.Circuit.CompiledClock
 
 set_option autoImplicit false
 
@@ -278,5 +279,38 @@ public theorem published_exec {n : Nat} {candidate : Fmir.Program}
   dsimp only
   rw [initial, final]
   exact lower_exec lowered input _ valid spec
+
+/-- Clean's witness interpreter satisfies the store constraints. Publishing
+matching claims then balances, and the claimed bank is the FMIR result.
+The claim wiring is explicit; this does not prove a Rust witness generator. -/
+public theorem published_witness {n : Nat} {candidate : Fmir.Program}
+    {c : FormalCircuit (F p) (Ports n) (fields n)} (lowered : lower n candidate = some c)
+    (vars : Var (Ports n) (F p)) (input : Ports n (F p)) (hint : ProverHint (F p))
+    (init : Array (F p)) (computableWits : (c.main vars).ComputableWitnesses init.size)
+    (valid : c.Assumptions input) (room : 4 * n < p)
+    (reads : ProverEnvironment.OnlyAccessedBelow init.size
+      (fun env : ProverEnvironment (F p) => eval env.toEnvironment vars))
+    (seed : eval (ProverEnvironment.fromArray init (fun _ _ => #[]) hint).toEnvironment vars = input) :
+    let start := init.size
+    let env := (ProverEnvironment.fromArray ((c.main vars).witgen hint init) (fun _ _ => #[]) hint).toEnvironment
+    let claims := publishedBanks c vars start
+    ((c.main vars).operations start).ConstraintsHold env ∧
+      (Balance.multiset (F := F p)).Balanced (((publish c vars start claims).operations start).interactionValues env) ∧
+      Fmir.exec candidate 2 [.i32 (Addition32.decode input.1), .i32 (Addition32.decode input.2.2)]
+        (DenseBank.decode ((claims 0).map (Expression.eval env))) =
+        .ret [] (DenseBank.decode ((claims 1).map (Expression.eval env))) := by
+  have bound := CompiledClock.witgen_preserves_input (c.main vars) vars input hint init reads seed
+  obtain ⟨constraints, spec⟩ := CompiledClock.witness_correct c vars input hint init computableWits valid bound
+  obtain ⟨_, ran⟩ := lower_exec lowered input _ valid spec
+  dsimp only
+  refine ⟨constraints, ?_, ?_⟩
+  · exact (publish_iff c vars init.size init.size _ _ (by have := (Fact.out : p > 512); omega) room).mpr
+      (fun _ => rfl)
+  · have initial := congrArg (fun x : Ports n (F p) => x.2.1) bound
+    simp only [circuit_norm] at initial ran
+    change Fmir.exec candidate 2 _ (DenseBank.decode (vars.2.1.map (Expression.eval _))) =
+      .ret [] (DenseBank.decode ((c.output vars init.size).map (Expression.eval _)))
+    rw [initial]
+    exact ran
 
 end Revold.CleanLowering.GuardedStore

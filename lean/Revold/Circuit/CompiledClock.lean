@@ -123,6 +123,29 @@ public theorem bounded_constraints_sound {bounds : List Nat} {m : Wasm.Module} {
     flattened instantiated admitted).mp ⟨rows, accepted⟩
   exact ⟨final, exit, decoded, reached, matched⟩
 
+/-- Witness generation appends to the seed and cannot change any input
+wire below the starting offset. -/
+public theorem witgen_agreesBelow {α : Type} (c : Circuit F α) (hint : ProverHint F) (init : Array F) :
+    (ProverEnvironment.fromArray (c.witgen hint init) (fun _ _ => #[]) hint).AgreesBelow init.size
+      (ProverEnvironment.fromArray init (fun _ _ => #[]) hint) := by
+  intro i hi
+  rw [Circuit.witgen_proverEnvironment, ProverEnvironment.fromArray_eq_fromList]
+  change (FlatOperation.dynamicWitnesses (c.operations init.toList.length).toFlat hint init.toList)[i]?.getD 0 =
+    init.toList[i]?.getD 0
+  have inside : i < init.toList.length := by simpa using hi
+  rw [FlatOperation.getElem?_dynamicWitnesses_of_lt inside, List.getElem?_eq_getElem inside]
+  rfl
+
+/-- If input evaluation reads only the seed, a binding established before
+witness generation also holds in the generated environment. -/
+public theorem witgen_preserves_input {α : Type} (c : Circuit F α) (vars : Var Input F)
+    (input : Input F) (hint : ProverHint F) (init : Array F)
+    (reads : ProverEnvironment.OnlyAccessedBelow init.size
+      (fun env : ProverEnvironment F => eval env.toEnvironment vars))
+    (bound : eval (ProverEnvironment.fromArray init (fun _ _ => #[]) hint).toEnvironment vars = input) :
+    eval (ProverEnvironment.fromArray (c.witgen hint init) (fun _ _ => #[]) hint).toEnvironment vars = input :=
+  (reads _ _ (witgen_agreesBelow c hint init)).trans bound
+
 /-- Run Clean's executable witness interpreter for a circuit whose witness
 programs read only earlier wires. Its output satisfies the actual Clean
 constraints and the circuit specification. This says nothing about a Rust
