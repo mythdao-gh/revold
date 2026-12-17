@@ -38,3 +38,5 @@ public import Revold.Theorems.SmirFuel
 public import Revold.Theorems.CallAgreement
 public import Revold.Theorems.Flatten
 public import Revold.Theorems.AcyclicPipeline
+public import Revold.Theorems.BoundedPipeline
+public import Revold.Theorems.Countdown

@@ -2,6 +2,7 @@ import Revold.Theorems.CompilerSites
 import Revold.Theorems.AcyclicFuel
 import Revold.Theorems.Flatten
 import Revold.Theorems.AcyclicPipeline
+import Revold.Theorems.Countdown
 
 set_option autoImplicit false
 
@@ -336,5 +337,22 @@ private def runPipeline (m : Wasm.Module) : Option Smir.Res := do
   | _ => false
 
 #guard (runPipeline { pipelineModule 0 with memory := ⟨0, none⟩ }).isNone
+
+-- Countdown 3 visits the body three times, then returns on tick eight.
+private def runCountdown (ticks : Nat) (n : UInt32) : Option Smir.Res := do
+  let p ← Fmir.FromSmir.lower Countdown.fn
+  some (Fmir.exec p ticks [.i32 n] zeroWord)
+
+#guard match runCountdown 7 3 with
+  | some .timeout => true
+  | _ => false
+
+#guard match runCountdown 8 3 with
+  | some (.ret [.i32 0] mem) => mem == zeroWord
+  | _ => false
+
+#guard match runCountdown 2 0 with
+  | some (.ret [.i32 0] mem) => mem == zeroWord
+  | _ => false
 
 end Revold.Theorems.CompilerRegression

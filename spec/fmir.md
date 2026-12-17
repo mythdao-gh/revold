@@ -38,5 +38,11 @@ both directions of interpreter equivalence at that budget, using initialized
 memory from the same Wasm module. This is not a WebAssembly conformance
 claim or a proof about circuit constraints.
 
+For cyclic functions, `BoundedPipeline.lower_equiv` instead requires a Lean
+certificate: an invariant, a decreasing state-dependent rank, and a uniform
+entry bound over admitted inputs. `Countdown.budget` constructs one for a
+typed back edge that decrements a nonzero counter. General loop bounds are
+not inferred by this theorem.
+
 Call elimination, concrete-loop unrolling, and the Clean encoding of guarded
 state transitions are separate work.
