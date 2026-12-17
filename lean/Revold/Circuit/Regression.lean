@@ -1,6 +1,6 @@
 import Revold.Circuit.ClosedAddition32
 import Revold.Circuit.Branch32
-import Revold.Circuit.WordStorage
+import Revold.Circuit.DenseBank
 
 set_option autoImplicit false
 
@@ -71,5 +71,18 @@ example : (Branch32.select (p := p1009) 17 9).Spec (U32.fromUInt32 256) (U32.fro
 #guard match Fmir.exec WordStorage.program 1 [.i32 0x12345678] ⟨#[9, 8, 7]⟩ with
   | .trap .outOfBounds => true
   | _ => false
+
+#guard (DenseBank.lower (p := p1009) 8 (DenseBank.program 1)).isSome
+#guard (DenseBank.lower (p := p1009) 8 (DenseBank.program 4)).isSome
+#guard (DenseBank.lower (p := p1009) 8 (DenseBank.program 5)).isNone
+#guard (DenseBank.lower (p := p1009) 8 WordStorage.program).isSome
+
+-- An unaligned store leaves every byte outside its interval unchanged.
+#guard match Fmir.exec (DenseBank.program 1) 1 [.i32 0x12345678] ⟨#[9, 8, 7, 6, 5, 4, 3, 2]⟩ with
+  | .ret [.i32 0x12345678] mem => mem.data == #[9, 0x78, 0x56, 0x34, 0x12, 4, 3, 2]
+  | _ => false
+
+#guard (DenseBank.lower (p := p1009) 8
+  ⟨0, 3, #[⟨[], #[.const32 0 1, .store 1 1 0, .load 2 1 2], .ret [2]⟩]⟩).isNone
 
 end Revold.CleanLowering.Regression

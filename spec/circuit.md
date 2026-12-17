@@ -25,5 +25,10 @@ exact one-arm program that overwrites the bank and loads it back. The
 circuit uses direct wires for both the read and the final bank. Initial
 contents do not affect the result, and the wire order is little-endian.
 
+`CleanLowering.DenseBank.lower` accepts the same store/readback pattern at
+any static byte offset with four bytes in bounds, including unaligned
+offsets. It exposes the entire bank at the circuit interface, preserves
+bytes outside the write, and preserves byte normalization.
+
 General guarded transitions, parameter reads in the Wasm frontend, and
 channel-backed memory remain open.
