@@ -1,6 +1,7 @@
 import Revold.Theorems.CompilerSites
 import Revold.Theorems.AcyclicFuel
 import Revold.Theorems.Flatten
+import Revold.Theorems.AcyclicPipeline
 
 set_option autoImplicit false
 
@@ -315,5 +316,25 @@ private def flattenBranch (selector : UInt32) : Option Fmir.Program := do
 
 #guard (Fmir.FromSmir.lower smirCaller).isNone
 #guard (Fmir.FromSmir.lower (smirIndirect ⟨[], [.i32]⟩ 0)).isNone
+
+-- Exercise the whole verified slice with real module initialization.
+private def pipelineModule (selector : UInt32) : Wasm.Module :=
+  { initialModule with funcs := #[⟨0, #[.i32Const selector,
+    .if_ #[.i32Const 1, .i32Const 0, .i32Bin .divU, .return_]
+         #[.i32Const 3, .i32Load 0, .return_]]⟩], elems := #[] }
+
+private def runPipeline (m : Wasm.Module) : Option Smir.Res := do
+  let (p, ticks) ← AcyclicPipeline.compile [] m 0
+  AcyclicPipeline.run m p ticks []
+
+#guard match runPipeline (pipelineModule 0) with
+  | some (.ret [.i32 25386] mem) => mem.data.extract 2 6 == #[0, 42, 99, 0]
+  | _ => false
+
+#guard match runPipeline (pipelineModule 1) with
+  | some (.trap .divByZero) => true
+  | _ => false
+
+#guard (runPipeline { pipelineModule 0 with memory := ⟨0, none⟩ }).isNone
 
 end Revold.Theorems.CompilerRegression

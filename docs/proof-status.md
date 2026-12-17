@@ -32,6 +32,7 @@ this table honest — a row is `proven` only when its theorem exists and compile
 | Translated empty Wasm block | L1→L0 | `transFunc_empty_block_complete`, `transFunc_empty_block_runs` (Theorems/Reachability) | **proven, sorry-free**; entry jumps to a distinct join block, returning at fuel 4 |
 | SMIR passes (fold/DCE/CSE) | L1 | per-pass preservation | not started |
 | SMIR→FMIR call-free dispatcher | L1→L2 | `Flatten.lower_exec` | **proven**: exact SMIR result at two fuel units per tick; inlining, checked loop bounds, and concrete-loop unrolling are open |
+| Wasm→FMIR at fixed ticks | L0↔L2 | `AcyclicPipeline.compile_equiv` | **proven** for accepted acyclic functions in initialized modules |
 | FMIR passes (guard/state simplification) | L2 | per-pass preservation | not started |
 | FMIR→Clean circuit (incl. storage interpretation) | L2→L3 | `Spec_fmir ⇒ FormalCircuit.Spec` | not started |
 | Rust arithmetic ≡ Lean arithmetic (Hax) | L1 | `hax/Arithmetic.lean` | **proven** for wrapping add/sub/mul at both widths; full evaluator and decoder equivalence open |

@@ -32,5 +32,11 @@ ones. `Flatten.lower_exec` proves exact execution equality with SMIR at two
 fuel units per FMIR tick, including timeout, trap kind, and returned values
 with final memory. The theorem does not justify a termination bound.
 
+For an accepted acyclic Wasm function, `AcyclicPipeline.compile` returns a
+dispatcher and a checked tick budget. `AcyclicPipeline.compile_equiv` proves
+both directions of interpreter equivalence at that budget, using initialized
+memory from the same Wasm module. This is not a WebAssembly conformance
+claim or a proof about circuit constraints.
+
 Call elimination, concrete-loop unrolling, and the Clean encoding of guarded
 state transitions are separate work.

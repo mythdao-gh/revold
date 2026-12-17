@@ -37,3 +37,4 @@ public import Revold.Theorems.AcyclicFuel
 public import Revold.Theorems.SmirFuel
 public import Revold.Theorems.CallAgreement
 public import Revold.Theorems.Flatten
+public import Revold.Theorems.AcyclicPipeline
