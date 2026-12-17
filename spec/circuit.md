@@ -1,8 +1,10 @@
 # Clean circuit lowering
 
-The current lowering recognizes the exact one-arm FMIR program that adds two
-`i32` arguments and returns the sum. It refuses other shapes. Words use four
-normalized byte limbs over a prime field with modulus greater than 512.
+The current lowering consists of checked FMIR specializations and reusable
+clock and storage components. The addition specialization recognizes the
+exact one-arm program that adds two `i32` arguments and returns the sum.
+Words use four normalized byte limbs over a prime field with modulus greater
+than 512.
 
 `CleanLowering.Addition32.circuit` uses Clean’s existing addition constraints
 and proves their soundness and completeness against FMIR execution. The
@@ -40,8 +42,13 @@ is fixed by the circuit, not supplied by the prover.
 bank and its post-store snapshot. Messages are keyed by version and byte
 address. Clean multiset balance holds exactly for the two matching bank
 claims when `4 * capacity < p`. In particular, a read cannot match a
-byte from the other version. This is a single static store, not a general
-read/write memory component.
+byte from the other version. `BankChannel.timeline` extends this check to
+a finite sequence of static word stores, including overlapping writes.
+For `k` snapshots of `n` bytes it emits `2 * (k * n)` interactions, which
+must be fewer than `p`. Epoch and address keys must also fit in the field.
+`timeline_memory` identifies each balanced snapshot with the corresponding
+prefix of SMIR byte writes. It does not check whether the program traps
+on an out-of-bounds access.
 
 `CleanLowering.CompiledClock` connects a certified tick and entry circuit
 to an accepted acyclic Wasm translation. Its soundness theorem starts
@@ -50,5 +57,6 @@ Clean’s executable witness interpreter, provided its wire reads are
 well-founded and the inputs are correctly bound. This is a composition
 theorem, not a general tick emitter or a Rust witness proof.
 
-General guarded arm effects, parameter reads in the Wasm frontend, and
-multi-step channel-backed memory remain open.
+General guarded arm effects, parameter reads in the Wasm frontend,
+runtime memory addresses, page tables, and wiring storage into the
+compiled clock remain open.

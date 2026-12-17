@@ -152,4 +152,58 @@ example : ¬channelAccepts channelBank channelBank := by
     simp [DenseBank.write, channelWord, U32.map, circuit_norm]
   exact (by decide : (8 : F p1009) ≠ 0x78) (old.symm.trans (byte.trans new))
 
+private abbrev overlappingStores : List (Nat × U32 (Expression (F p1009))) :=
+  [(1, channelWord), (2, ⟨0xef, 0xcd, 0xab, 0x90⟩)]
+
+private def expectedSnapshots (t : Fin 3) : Vector (Expression (F p1009)) 6 :=
+  if t = 0 then channelBank
+  else if t = 1 then #v[9, 0x78, 0x56, 0x34, 0x12, 4]
+  else #v[9, 0x78, 0xef, 0xcd, 0xab, 0x90]
+
+private theorem newestSnapshot : BankChannel.snapshots channelBank overlappingStores 2 =
+    DenseBank.write (DenseBank.write channelBank 1 channelWord) 2 ⟨0xef, 0xcd, 0xab, 0x90⟩ := rfl
+
+private def timelineAccepts (claim : Fin 3 → Vector (Expression (F p1009)) 6) : Prop :=
+  (Balance.multiset (F := F p1009)).Balanced
+    (Operations.interactionValues
+      ((BankChannel.timeline (BankChannel.snapshots channelBank overlappingStores) claim).operations 0) channelEnv)
+
+-- The second store overwrites the three overlapping bytes and preserves byte 1.
+example : timelineAccepts expectedSnapshots := by
+  apply (BankChannel.timeline_iff (by decide : 3 ≤ p1009) (by decide : 6 ≤ p1009)
+    (by decide : 2 * (3 * 6) < p1009) _ _ _ _).mpr
+  intro t
+  apply Vector.ext
+  intro i hi
+  have casesI : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 := by omega
+  have e0 : BankChannel.snapshots channelBank overlappingStores 0 = channelBank := rfl
+  have e1 : BankChannel.snapshots channelBank overlappingStores 1 = DenseBank.write channelBank 1 channelWord := rfl
+  have choices : t = 0 ∨ t = 1 ∨ t = 2 := by
+    have small := t.isLt
+    have values : t.val = 0 ∨ t.val = 1 ∨ t.val = 2 := by omega
+    rcases values with h | h | h
+    · exact Or.inl (Fin.ext h)
+    · exact Or.inr (Or.inl (Fin.ext h))
+    · exact Or.inr (Or.inr (Fin.ext h))
+  rcases choices with rfl | rfl | rfl
+  · rw [e0]
+    simp [expectedSnapshots]
+  · rw [e1]
+    rcases casesI with rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp [expectedSnapshots, channelBank, channelWord, DenseBank.write, circuit_norm]
+  · rw [newestSnapshot]
+    rcases casesI with rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp [expectedSnapshots, channelBank, channelWord, DenseBank.write, circuit_norm]
+
+-- Replaying epoch 1 as epoch 2 fails, even though both are legitimate snapshots.
+example : ¬timelineAccepts (fun t => expectedSnapshots (if t = 2 then 1 else t)) := by
+  intro h
+  have eq := (BankChannel.timeline_iff (by decide : 3 ≤ p1009) (by decide : 6 ≤ p1009)
+    (by decide : 2 * (3 * 6) < p1009) _ _ _ _).mp h (2 : Fin 3)
+  have byte := congrArg (fun bank : Vector (F p1009) 6 => bank[2]) eq
+  have neq : (0x56 : F p1009) ≠ 0xef := by decide
+  apply neq
+  rw [newestSnapshot] at byte
+  simpa [expectedSnapshots, channelBank, DenseBank.write, circuit_norm] using byte
+
 end Revold.CleanLowering.Regression
