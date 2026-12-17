@@ -3,6 +3,7 @@ import Revold.Theorems.AcyclicFuel
 import Revold.Theorems.Flatten
 import Revold.Theorems.AcyclicPipeline
 import Revold.Theorems.Countdown
+import Revold.Theorems.ModuleFuel
 
 set_option autoImplicit false
 
@@ -354,5 +355,31 @@ private def runCountdown (ticks : Nat) (n : UInt32) : Option Smir.Res := do
 #guard match runCountdown 2 0 with
   | some (.ret [.i32 0] mem) => mem == zeroWord
   | _ => false
+
+-- Calls and continuations both consume depth, but their visit counts do
+-- not add to the evaluator's fuel requirement.
+private def callTwice : Smir.Func :=
+  { smirCaller with blocks := #[⟨[], #[], .call 1 [] [0] 1 []⟩,
+                               ⟨[], #[], .call 1 [] [1] 2 []⟩,
+                               ⟨[], #[.bin .add 0 1 2], .ret [2]⟩] }
+
+private def runAtModuleBudget (f : Smir.Func) (budget : Nat) : Option Smir.Res := do
+  let funcs := #[f, smirStore]
+  let inferred ← ModuleFuel.infer funcs 0
+  if inferred != budget then none else some (Smir.execFunc funcs 0 inferred [] zeroWord)
+
+#guard match runAtModuleBudget callTwice 6 with
+  | some (.ret [.i32 14] mem) => mem.data == #[7, 0, 0, 0]
+  | _ => false
+
+#guard match runAtModuleBudget (smirIndirect ⟨[], [.i32]⟩ 0) 4 with
+  | some (.ret [.i32 14] mem) => mem.data == #[7, 0, 0, 0]
+  | _ => false
+
+#guard match runAtModuleBudget (smirIndirect ⟨[], [.i64]⟩ 0) 4 with
+  | some (.trap .indirectCallTypeMismatch) => true
+  | _ => false
+
+#guard (ModuleFuel.infer #[{ callTwice with blocks := callTwice.blocks.set! 0 ⟨[], #[], .call 0 [] [0] 1 []⟩ }, smirStore] 0).isNone
 
 end Revold.Theorems.CompilerRegression

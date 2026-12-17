@@ -29,6 +29,7 @@ this table honest — a row is `proven` only when its theorem exists and compile
 | Indexed module translation equivalence | L0↔L1 | `transModule_lookup`, `transModule_equiv` | **proven** for indexed functions in accepted modules |
 | Call-free target fuel accounting | L1 | `Trace.exec`, `Ranked.execFunc` (Theorems/TargetFuel) | **proven, sorry-free**; a certified decreasing rank bounds visits, not inferred from loop metadata |
 | Acyclic target fuel | L1 | `AcyclicFuel.transModule_equiv_at_budget` | **proven**: a checked, inferred budget realizes both directions of interpreter equivalence for accepted acyclic functions |
+| Acyclic SMIR with calls | L1 | `ModuleFuel.infer_sound` | **proven**: checked dependency depths bound the actual evaluator through both call kinds and continuations; not an inliner or total visit bound |
 | Translated empty Wasm block | L1→L0 | `transFunc_empty_block_complete`, `transFunc_empty_block_runs` (Theorems/Reachability) | **proven, sorry-free**; entry jumps to a distinct join block, returning at fuel 4 |
 | SMIR passes (fold/DCE/CSE) | L1 | per-pass preservation | not started |
 | SMIR→FMIR call-free dispatcher | L1→L2 | `Flatten.lower_exec` | **proven**: exact SMIR result at two fuel units per tick; inlining, checked loop bounds, and concrete-loop unrolling are open |

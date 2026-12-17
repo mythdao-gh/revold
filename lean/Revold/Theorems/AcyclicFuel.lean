@@ -13,7 +13,7 @@ open TargetFuel (Visit visit jump Ranked)
 
 /-- The outgoing destinations of a call-free terminator. All switch entries,
 including the default, are checked whether or not they can be selected. -/
-public def successors : Terminator → Option (List BlockId)
+@[expose] public def successors : Terminator → Option (List BlockId)
   | .jmp dst _ => some [dst]
   | .brIf _ yes _ no _ => some [yes, no]
   | .switch _ targets fallback _ => some (fallback :: targets.toList)

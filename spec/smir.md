@@ -80,8 +80,11 @@ and bitwise/shift ops.
 - Fuel: evaluation is fuel-bounded (`.timeout` on exhaustion). `Run.lean`
   spends one unit on block entry and one on terminator dispatch; a
   call-free path visiting `N` blocks and ending in a return needs `2*N`
-  units (including its final return dispatch). A module-wide bound
-  derived from validated loop and call bounds remains a theorem obligation.
+  units (including its final return dispatch). `ModuleFuel.infer` checks
+  a module-wide rank over jumps, call entries, and continuations. This
+  certifies a depth budget for acyclic combined graphs, not a total visit
+  count. It checks every non-null indirect target that names a function,
+  including signature mismatches, and does not infer cyclic bounds.
 - Unchecked division by zero yields 0 (hardware wrapping semantics) — this
   is the form circuits need; the `check : Bool` flag keeps both meanings
   in one IR.
