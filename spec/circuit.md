@@ -49,6 +49,8 @@ The load observes the post-store bank, and a store trap takes precedence.
 `lower_witness` proves that Clean’s executable witness generator satisfies
 the assembled constraints and balance with those claims, given bound seed
 inputs and a proof that each witness reads only earlier wires.
+`packed_witness` derives the input bindings and input bounds from a single
+typed seed. The witness dependency proof is still required.
 
 `CleanLowering.Clock.unroll` composes a verified tick into a finite Clean
 circuit with a proof of the FMIR trace. `GuardedBranch.scheduled` implements

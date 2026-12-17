@@ -451,4 +451,69 @@ public theorem lower_witness {candidate : Fmir.Program}
   rw [loadBound] at ran
   exact ran
 
+/-- A single typed seed carries the store inputs and the load address. -/
+public abbrev PackedInput (n : Nat) := ProvablePair (DynamicStore.Ports n) U32
+
+/-- Assemble the store and load using their canonical input and claim wires. -/
+@[expose] public def packed
+    (store : FormalCircuit (F p) (DynamicStore.Ports n) (DynamicStore.Output n))
+    (load : FormalCircuit (F p) (DynamicLoad.Ports n) DynamicLoad.Result) :=
+  let vars : Var (PackedInput n) (F p) := varFromOffset (PackedInput n) 0
+  assemble store load vars.1 vars.2 (banks vars.1.2.1 (store.output vars.1 (size (PackedInput n))).2)
+
+/-- The packed seed discharges both input bindings and input wire bounds.
+The dependency proof for the assembled witness programs remains explicit. -/
+public theorem packed_witness {candidate : Fmir.Program}
+    {store : FormalCircuit (F p) (DynamicStore.Ports n) (DynamicStore.Output n)}
+    {load : FormalCircuit (F p) (DynamicLoad.Ports n) DynamicLoad.Result}
+    (lowered : lower n candidate = some (store, load)) (input : PackedInput n (F p)) (hint : ProverHint (F p))
+    (valid : store.Assumptions input.1) (addressValid : input.2.Normalized)
+    (computable : (packed store load).ComputableWitnesses (size (PackedInput n))) :
+    let start := size (PackedInput n)
+    let circuit := packed store load
+    let ops := circuit.operations start
+    let env := (ProverEnvironment.fromArray (circuit.witgen hint (toElements input).toArray)
+      (fun _ _ => #[]) hint).toEnvironment
+    let out := circuit.output start
+    ops.ConstraintsHold env ∧ (Balance.multiset (F := F p)).Balanced (ops.interactionValues env) ∧
+      Fmir.exec candidate 1 [.i32 (Addition32.decode input.1.1), .i32 (Addition32.decode input.1.2.2),
+        .i32 (Addition32.decode input.2)] (DenseBank.decode input.1.2.1) =
+        if Expression.eval env out.1 = 1 ∧ Expression.eval env out.2.1.1 = 1 then
+          .ret [.i32 (Addition32.decode (eval env out.2.1.2))] (DenseBank.decode (out.2.2.map (Expression.eval env)))
+        else .trap .outOfBounds := by
+  let vars : Var (PackedInput n) (F p) := varFromOffset (PackedInput n) 0
+  let init := (toElements input).toArray
+  have len : init.size = size (PackedInput n) := Vector.size_toArray _
+  have reads := CompiledClock.input_reads (F := F p) (Input := PackedInput n) 0 init.size
+    (by rw [len, Nat.zero_add])
+  have splitInput (env : ProverEnvironment (F p)) :
+      eval env.toEnvironment vars =
+        (eval env.toEnvironment vars.1, eval env.toEnvironment vars.2) :=
+    CircuitType.eval_var_provablePair (M := DynamicStore.Ports n) (N := U32) env.toEnvironment vars
+  let seedEnv := ProverEnvironment.fromArray init (fun _ _ => #[]) hint
+  have seed : eval seedEnv.toEnvironment vars = input := CompiledClock.input_seed input hint
+  have storeReads : ProverEnvironment.OnlyAccessedBelow init.size
+      (fun env : ProverEnvironment (F p) => eval env.toEnvironment vars.1) := by
+    intro env other agree
+    exact congrArg (Prod.fst : PackedInput n (F p) → _)
+      ((splitInput env).symm.trans ((reads env other agree).trans (splitInput other)))
+  have loadReads : ProverEnvironment.OnlyAccessedBelow init.size
+      (fun env : ProverEnvironment (F p) => eval env.toEnvironment vars.2) := by
+    intro env other agree
+    exact congrArg (Prod.snd : PackedInput n (F p) → _)
+      ((splitInput env).symm.trans ((reads env other agree).trans (splitInput other)))
+  have storeSeed : eval (ProverEnvironment.fromArray init (fun _ _ => #[]) hint).toEnvironment vars.1 = input.1 := by
+    exact congrArg (Prod.fst : PackedInput n (F p) → _) ((splitInput seedEnv).symm.trans seed)
+  have loadSeed : eval (ProverEnvironment.fromArray init (fun _ _ => #[]) hint).toEnvironment vars.2 = input.2 := by
+    exact congrArg (Prod.snd : PackedInput n (F p) → _) ((splitInput seedEnv).symm.trans seed)
+  have wits : (assemble store load vars.1 vars.2
+      (banks vars.1.2.1 (store.output vars.1 init.size).2)).ComputableWitnesses init.size := by
+    rw [len]
+    exact computable
+  have result := lower_witness lowered vars.1 input.1 vars.2 input.2 hint init valid addressValid
+    storeReads loadReads storeSeed loadSeed wits
+  dsimp only at result ⊢
+  rw [len] at result
+  exact result
+
 end Revold.CleanLowering.DynamicMemory

@@ -390,16 +390,15 @@ private def storedBank (base : UInt32) (offset : Nat) : Option (Bool × Array UI
 
 private def storeThenLoad (storeBase loadBase : UInt32) : Option (Bool × Bool × UInt32 × Array UInt8) := do
   let (store, load) ← DynamicMemory.lower (p := p1009) 6 (DynamicMemory.program 0 0)
-  let storeVars : Var (DynamicStore.Ports 6) (F p1009) :=
-    (ProvableType.const (M := U32) (U32.fromUInt32 storeBase), channelBank, channelWord)
-  let loadAddress := ProvableType.const (M := U32) (U32.fromUInt32 loadBase)
-  let claims := DynamicMemory.banks channelBank (store.output storeVars 0).2
-  let circuit := DynamicMemory.assemble store load storeVars loadAddress claims
+  let input : DynamicMemory.PackedInput 6 (F p1009) :=
+    ((U32.fromUInt32 storeBase, #v[9, 8, 7, 6, 5, 4], U32.fromUInt32 0x12345678), U32.fromUInt32 loadBase)
+  let seed := (toElements input).toArray
+  let circuit := DynamicMemory.packed store load
   let hint := ProverHint.empty (F p1009)
-  let env := (ProverEnvironment.fromArray (circuit.witgen hint) (fun _ _ => #[]) hint).toEnvironment
-  let ops := circuit.operations 0
+  let env := (ProverEnvironment.fromArray (circuit.witgen hint seed) (fun _ _ => #[]) hint).toEnvironment
+  let ops := circuit.operations seed.size
   if !ops.lookups.isEmpty || !(ops.constraints.all fun e => Expression.eval env e == 0) then none else
-  let (storeBit, result, final) := circuit.output 0
+  let (storeBit, result, final) := circuit.output seed.size
   return (Expression.eval env storeBit == 1, Expression.eval env result.1 == 1,
     Addition32.decode (eval env result.2), (DenseBank.decode (final.map (Expression.eval env))).data)
 
