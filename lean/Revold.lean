@@ -33,3 +33,4 @@ public import Revold.Theorems.WasmRank
 public import Revold.Theorems.ControlCfg
 public import Revold.Theorems.CompilerSites
 public import Revold.Theorems.TargetFuel
+public import Revold.Theorems.SmirFuel
