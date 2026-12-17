@@ -200,4 +200,80 @@ public theorem lower_balanced {n : Nat} (before : Vector (Expression (F p)) n)
     rfl
   · contradiction
 
+/-- Recover constant stores only from a complete matching instruction list. -/
+@[expose] public def storesOfOps : List Smir.Instr → Option (List (Nat × UInt32))
+  | [] => some []
+  | .const32 word 1 :: .store addr 0 1 :: rest =>
+    (storesOfOps rest).map ((addr, word) :: ·)
+  | _ => none
+
+private theorem storesOfOps_eq (body : List Smir.Instr) (stores : List (Nat × UInt32))
+    (found : storesOfOps body = some stores) : body = ops stores := by
+  unfold storesOfOps at found
+  split at found
+  · cases found
+    rfl
+  · rename_i _ word addr rest
+    cases h : storesOfOps rest with
+    | none => simp [h] at found
+    | some remaining =>
+      simp [h] at found
+      subst stores
+      rw [storesOfOps_eq rest remaining h]
+      rfl
+  · contradiction
+termination_by body.length
+
+/-- A single parameterless arm must start at PC zero and return no values. -/
+@[expose] public def storesOf (candidate : Fmir.Program) : Option (List (Nat × UInt32)) :=
+  match candidate.entry, candidate.nVals, candidate.arms.toList with
+  | 0, 2, [⟨[], body, .ret []⟩] => storesOfOps body.toList
+  | _, _, _ => none
+
+public theorem storesOf_eq {candidate : Fmir.Program} {stores : List (Nat × UInt32)}
+    (found : storesOf candidate = some stores) : candidate = program stores := by
+  cases candidate with
+  | mk entry slots arms =>
+    unfold storesOf at found
+    split at found
+    · rename_i body entryEq slotsEq armsEq
+      have bodyEq := congrArg List.toArray (storesOfOps_eq _ _ found)
+      have armsEq := congrArg List.toArray armsEq
+      simp at bodyEq armsEq
+      change entry = 0 at entryEq
+      change slots = 2 at slotsEq
+      rw [entryEq, slotsEq, armsEq, bodyEq]
+      rfl
+    · contradiction
+
+/-- Select the checked specialization from an FMIR program. The output bank
+uses canonical claim wires, so no untrusted data is needed for witness generation. -/
+@[expose] public def lowerProgram {n : Nat} (before : Vector (Expression (F p)) n)
+    (candidate : Fmir.Program) : Option (Circuit (F p) Unit × Vector (Expression (F p)) n) := do
+  let stores ← storesOf candidate
+  let claim := claimsFor before stores
+  let c ← lower before stores claim
+  some (c, claim (Fin.last stores.length))
+
+/-- The generated circuit balances and its output bank is exactly the bank
+returned by the original FMIR program, relative to the input wires. -/
+public theorem lowerProgram_correct {n : Nat} (before : Vector (Expression (F p)) n)
+    (candidate : Fmir.Program) {c : Circuit (F p) Unit} {out : Vector (Expression (F p)) n}
+    (lowered : lowerProgram before candidate = some (c, out)) (env : Environment (F p)) (offset : Nat) :
+    (Balance.multiset (F := F p)).Balanced ((c.operations offset).interactionValues env) ∧
+      Fmir.exec candidate 1 [] (DenseBank.decode (before.map (Expression.eval env))) =
+        .ret [] (DenseBank.decode (out.map (Expression.eval env))) := by
+  unfold lowerProgram at lowered
+  cases found : storesOf candidate with
+  | none => simp [found] at lowered
+  | some stores =>
+    cases checked : lower before stores (claimsFor before stores) with
+    | none => simp [found, checked] at lowered
+    | some chosen =>
+      simp [found, checked] at lowered
+      obtain ⟨rfl, rfl⟩ := lowered
+      have balance := lower_balanced before stores checked env offset
+      rw [storesOf_eq found]
+      exact ⟨balance, lower_exec before stores _ checked env offset balance⟩
+
 end Revold.CleanLowering.StaticStores

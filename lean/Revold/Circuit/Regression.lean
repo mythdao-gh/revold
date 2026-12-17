@@ -222,4 +222,16 @@ private def staticStores : List (Nat × UInt32) := [(1, 0x12345678), (2, 0x90abc
   | .trap .outOfBounds => true
   | _ => false
 
+private def loweredStoreBytes : Option ByteArray := do
+  let (_, bank) ← StaticStores.lowerProgram channelBank (StaticStores.program staticStores)
+  some (DenseBank.decode (bank.map (Expression.eval channelEnv)))
+
+#guard (loweredStoreBytes.map ByteArray.data) == some #[9, 0x78, 0xef, 0xcd, 0xab, 0x90]
+
+-- Refuse a similar program whose return or memory operands change.
+#guard (StaticStores.lowerProgram channelBank
+  { StaticStores.program staticStores with arms := #[⟨[], (StaticStores.ops staticStores).toArray, .ret [1]⟩] }).isNone
+#guard (StaticStores.lowerProgram channelBank
+  ⟨0, 2, #[⟨[], #[.const32 0x12345678 1, .store 1 1 0], .ret []⟩]⟩).isNone
+
 end Revold.CleanLowering.Regression

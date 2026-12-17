@@ -47,10 +47,11 @@ a finite sequence of static word stores, including overlapping writes.
 For `k` snapshots of `n` bytes it emits `2 * (k * n)` interactions, which
 must be fewer than `p`. Epoch and address keys must also fit in the field.
 `timeline_memory` identifies each balanced snapshot with the corresponding
-prefix of SMIR byte writes. `StaticStores.lower` checks the full four-byte
-range of every store in a constant FMIR store sequence. A balanced
-assignment recovers the final FMIR bank; the canonical claims balance,
-and a sequence that would trap is refused.
+prefix of SMIR byte writes. `StaticStores.lowerProgram` recognizes a
+complete FMIR arm consisting of constant stores and an empty return. It
+checks the full four-byte range of each store and refuses an out-of-bounds
+sequence. The emitted interactions balance, and the output bank decodes
+to the original FMIR program’s final memory.
 
 `CleanLowering.CompiledClock` connects a certified tick and entry circuit
 to an accepted acyclic Wasm translation. Its soundness theorem starts
