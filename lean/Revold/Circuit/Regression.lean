@@ -397,6 +397,8 @@ private def storeThenLoad (storeBase loadBase : UInt32) : Option (Bool Ã— Bool Ã
   let circuit := DynamicMemory.assemble store load storeVars loadAddress claims
   let hint := ProverHint.empty (F p1009)
   let env := (ProverEnvironment.fromArray (circuit.witgen hint) (fun _ _ => #[]) hint).toEnvironment
+  let ops := circuit.operations 0
+  if !ops.lookups.isEmpty || !(ops.constraints.all fun e => Expression.eval env e == 0) then none else
   let (storeBit, result, final) := circuit.output 0
   return (Expression.eval env storeBit == 1, Expression.eval env result.1 == 1,
     Addition32.decode (eval env result.2), (DenseBank.decode (final.map (Expression.eval env))).data)

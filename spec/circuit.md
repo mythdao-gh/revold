@@ -46,6 +46,9 @@ followed by a runtime load, and checks the channel interaction budget.
 the original arm without assuming an external prover-data guarantee.
 The load observes the post-store bank, and a store trap takes precedence.
 `lower_balance` proves that claims wired to the two published banks balance.
+`lower_witness` proves that Clean’s executable witness generator satisfies
+the assembled constraints and balance with those claims, given bound seed
+inputs and a proof that each witness reads only earlier wires.
 
 `CleanLowering.Clock.unroll` composes a verified tick into a finite Clean
 circuit with a proof of the FMIR trace. `GuardedBranch.scheduled` implements

@@ -421,6 +421,36 @@ public theorem timeline_guarantees (env : Environment (F p)) (offset : Nat)
   · exact each channel.pushed bank i h
   · exact each channel.pulled claim i h
 
+/-- A timeline contributes no witness slots or subcircuits. -/
+public theorem timeline_frame (offset : Nat) (bank claim : Fin k → Vector (Expression (F p)) n) :
+    ((timeline bank claim).operations offset).localLength = 0 ∧
+      ((timeline bank claim).operations offset).SubcircuitsConsistent offset ∧
+      (∀ env : ProverEnvironment (F p), ConstraintsHold.Completeness env ((timeline bank claim).operations offset)) := by
+  have mapped (xs : List (AbstractInteraction (F p))) :
+      Operations.localLength (xs.map Operation.interact) = 0 ∧
+      Operations.SubcircuitsConsistent offset (xs.map Operation.interact) := by
+    induction xs with
+    | nil => exact ⟨rfl, trivial⟩
+    | cons i xs ih =>
+      simpa only [List.map_cons, Operations.localLength, Operations.SubcircuitsConsistent,
+        Operations.forAll, true_and] using ih
+  let ps := (List.ofFn fun t => (messages (t.val : F p) (bank t)).map (fun m => (channel.pushed m).toRaw)).flatten
+  let qs := (List.ofFn fun t => (messages (t.val : F p) (claim t)).map (fun m => (channel.pulled m).toRaw)).flatten
+  have ops : (timeline bank claim).operations offset = (ps ++ qs).map Operation.interact := by
+    simp only [timeline, Circuit.operations, ps, qs, List.map_append, List.map_flatten, List.map_ofFn,
+      List.map_map, Function.comp_def]
+  have good := timeline_guarantees (bank := bank) (claim := claim) (offset := offset)
+  rw [ops] at good ⊢
+  refine ⟨(mapped _).1, (mapped _).2, fun env => ?_⟩
+  generalize ps ++ qs = xs at good ⊢
+  specialize good env.toEnvironment
+  induction xs with
+  | nil => trivial
+  | cons i rest ih =>
+    simp only [List.map_cons, ConstraintsHold.Completeness, Operations.forAllNoOffset,
+      Operations.FullGuarantees, Operations.interactions_interact, List.mem_cons, forall_eq_or_imp] at good ⊢
+    exact ⟨good.1, ih good.2⟩
+
 end Timeline
 
 /-- Epoch zero is the incoming bank. Each later epoch applies one more

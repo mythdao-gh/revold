@@ -2,6 +2,7 @@ module
 
 public import Revold.Circuit.DynamicStore
 public import Revold.Circuit.BankChannel
+public import Revold.Circuit.CompiledClock
 
 set_option autoImplicit false
 
@@ -336,5 +337,118 @@ public theorem lower_balance {candidate : Fmir.Program}
       (((assemble store load storeVars loadAddress claims).operations start).interactionValues env) := by
   obtain ⟨_, _, _, room, stored, loaded⟩ := lower_parts lowered
   exact (assemble_balance_iff stored loaded env start storeVars loadAddress _ room).mpr (fun _ => rfl)
+
+private theorem assemble_complete {storeProgram loadProgram : Fmir.Program}
+    {store : FormalCircuit (F p) (DynamicStore.Ports n) (DynamicStore.Output n)}
+    {load : FormalCircuit (F p) (DynamicLoad.Ports n) DynamicLoad.Result}
+    (stored : DynamicStore.lower n storeProgram = some store)
+    (loaded : DynamicLoad.lower n loadProgram = some load)
+    (env : ProverEnvironment (F p)) (start : Nat)
+    (storeVars : Var (DynamicStore.Ports n) (F p)) (storeInput : DynamicStore.Ports n (F p))
+    (loadAddress : Var U32 (F p))
+    (bound : eval env.toEnvironment storeVars = storeInput) (valid : store.Assumptions storeInput)
+    (addressValid : (eval env.toEnvironment loadAddress : U32 (F p)).Normalized)
+    (honest : env.UsesLocalWitnesses start ((assemble store load storeVars loadAddress
+      (banks storeVars.2.1 (store.output storeVars start).2)).operations start)) :
+    ((assemble store load storeVars loadAddress
+      (banks storeVars.2.1 (store.output storeVars start).2)).operations start).ConstraintsHold env.toEnvironment := by
+  let s := store.output storeVars start
+  let claims := banks storeVars.2.1 s.2
+  let next := start + store.localLength storeVars
+  let a := (store.main storeVars).operations start
+  let b := (transfer store storeVars start claims).operations next
+  let c := (load.main (loadAddress, claims 1)).operations next
+  have aLen : a.localLength + start = next := (congrArg (· + start) (store.localLength_eq storeVars start)).trans (Nat.add_comm ..)
+  obtain ⟨bLen, bStable, bComplete⟩ := BankChannel.timeline_frame next claims claims
+  have bLen' : b.localLength = 0 := bLen
+  have stable : Operations.SubcircuitsConsistent start (a ++ (b ++ c)) := by
+    simp only [Operations.SubcircuitsConsistent, Operations.forAll_append, aLen, bLen', Nat.zero_add]
+    exact ⟨store.subcircuitsConsistent storeVars start, bStable, load.subcircuitsConsistent _ next⟩
+  have localWits : env.UsesLocalWitnesses start (a ++ (b ++ c)) := honest
+  obtain ⟨aw, _, cw⟩ : env.UsesLocalWitnessesCompleteness start a ∧
+      env.UsesLocalWitnessesCompleteness next b ∧ env.UsesLocalWitnessesCompleteness next c := by
+    simpa only [Circuit.ConstraintsHold.append_localWitnesses, aLen, bLen', Nat.zero_add] using
+      ProverEnvironment.can_replace_usesLocalWitnessesCompleteness stable localWits
+  have ac := store.completeness start env storeVars aw storeInput (by simpa only [circuit_norm] using bound) valid
+  have aHolds : a.ConstraintsHold env.toEnvironment :=
+    Circuit.can_replace_completeness (store.subcircuitsConsistent storeVars start)
+      (by
+        rw [env.usesLocalWitnesses_iff_forAll] at localWits ⊢
+        exact (Operations.forAll_append.mp localWits).1) ac
+  have sg : a.FullGuarantees env.toEnvironment := by
+    intro i hi
+    rw [show a.interactions = [] from DynamicStore.lower_interactions stored storeVars start] at hi
+    exact (List.not_mem_nil hi).elim
+  let storeOut : DynamicStore.Output n (F p) := eval env.toEnvironment s
+  have sSpec := (store.soundness start env.toEnvironment storeVars storeInput bound valid
+    (Circuit.can_replace_soundness aHolds sg)).1
+  have bankValid := (DynamicStore.lower_exec stored storeInput storeOut valid sSpec).1
+  let loadInput : DynamicLoad.Ports n (F p) := (eval env.toEnvironment loadAddress, storeOut.2)
+  have loadBound : eval env ((loadAddress, claims 1) : Var (DynamicLoad.Ports n) (F p)) = loadInput := by
+    have claim : claims 1 = s.2 := rfl
+    simp only [claim, loadInput, storeOut, circuit_norm]
+  have loadValid : load.Assumptions loadInput := by
+    unfold DynamicLoad.lower at loaded
+    cases found : DynamicLoad.offsetOf loadProgram with
+    | none => simp [found] at loaded
+    | some offset =>
+      simp [found] at loaded
+      obtain ⟨_, rfl⟩ := loaded
+      exact ⟨addressValid, bankValid⟩
+  have cc := load.completeness next env (loadAddress, claims 1) cw loadInput loadBound loadValid
+  have complete : ConstraintsHold.Completeness env (a ++ (b ++ c)) := by
+    simp only [ConstraintsHold.Completeness, Operations.forAllNoOffset_append]
+    exact ⟨ac, bComplete env, cc⟩
+  exact Circuit.can_replace_completeness stable localWits complete
+
+/-- The executable Clean interpreter supplies a satisfying assignment for
+both memory operations and their channel, provided the witness programs
+only read earlier wires. Input bindings are established on the seed. -/
+public theorem lower_witness {candidate : Fmir.Program}
+    {store : FormalCircuit (F p) (DynamicStore.Ports n) (DynamicStore.Output n)}
+    {load : FormalCircuit (F p) (DynamicLoad.Ports n) DynamicLoad.Result}
+    (lowered : lower n candidate = some (store, load))
+    (storeVars : Var (DynamicStore.Ports n) (F p)) (storeInput : DynamicStore.Ports n (F p))
+    (loadAddress : Var U32 (F p)) (loadInput : U32 (F p)) (hint : ProverHint (F p)) (init : Array (F p))
+    (valid : store.Assumptions storeInput) (addressValid : loadInput.Normalized)
+    (storeReads : ProverEnvironment.OnlyAccessedBelow init.size
+      (fun env : ProverEnvironment (F p) => eval env.toEnvironment storeVars))
+    (loadReads : ProverEnvironment.OnlyAccessedBelow init.size
+      (fun env : ProverEnvironment (F p) => eval env.toEnvironment loadAddress))
+    (storeSeed : eval (ProverEnvironment.fromArray init (fun _ _ => #[]) hint).toEnvironment storeVars = storeInput)
+    (loadSeed : eval (ProverEnvironment.fromArray init (fun _ _ => #[]) hint).toEnvironment loadAddress = loadInput)
+    (computable : (assemble store load storeVars loadAddress
+      (banks storeVars.2.1 (store.output storeVars init.size).2)).ComputableWitnesses init.size) :
+    let start := init.size
+    let claims := banks storeVars.2.1 (store.output storeVars start).2
+    let circuit := assemble store load storeVars loadAddress claims
+    let ops := circuit.operations start
+    let env := (ProverEnvironment.fromArray (circuit.witgen hint init) (fun _ _ => #[]) hint).toEnvironment
+    let out := circuit.output start
+    ops.ConstraintsHold env ∧ (Balance.multiset (F := F p)).Balanced (ops.interactionValues env) ∧
+      Fmir.exec candidate 1 [.i32 (Addition32.decode storeInput.1), .i32 (Addition32.decode storeInput.2.2),
+        .i32 (Addition32.decode loadInput)] (DenseBank.decode storeInput.2.1) =
+        if Expression.eval env out.1 = 1 ∧ Expression.eval env out.2.1.1 = 1 then
+          .ret [.i32 (Addition32.decode (eval env out.2.1.2))] (DenseBank.decode (out.2.2.map (Expression.eval env)))
+        else .trap .outOfBounds := by
+  let start := init.size
+  let claims := banks storeVars.2.1 (store.output storeVars start).2
+  let circuit := assemble store load storeVars loadAddress claims
+  let env := ProverEnvironment.fromArray (circuit.witgen hint init) (fun _ _ => #[]) hint
+  have storeBound := CompiledClock.witgen_preserves_input circuit storeVars storeInput hint init storeReads storeSeed
+  have loadBound := CompiledClock.witgen_preserves_input circuit loadAddress loadInput hint init loadReads loadSeed
+  have addressNorm : (eval env.toEnvironment loadAddress : U32 (F p)).Normalized := by
+    rw [loadBound]
+    exact addressValid
+  obtain ⟨_, _, _, _, stored, loaded⟩ := lower_parts lowered
+  have honest := Circuit.witgen_usesLocalWitnesses circuit hint init computable
+  have holds := assemble_complete stored loaded env start storeVars storeInput loadAddress storeBound valid addressNorm honest
+  have balanced := lower_balance lowered env.toEnvironment start storeVars loadAddress
+  refine ⟨holds, balanced, ?_⟩
+  have ran := lower_exec lowered env.toEnvironment start storeVars storeInput loadAddress claims
+    storeBound valid addressNorm holds balanced
+  dsimp only at ran ⊢
+  rw [loadBound] at ran
+  exact ran
 
 end Revold.CleanLowering.DynamicMemory
