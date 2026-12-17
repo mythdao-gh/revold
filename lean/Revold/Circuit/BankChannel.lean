@@ -382,6 +382,45 @@ public theorem timeline_iff (epochs : k ≤ p) (capacity : n ≤ p) (room : 2 * 
     values_map, eval_push, eval_pull]
   exact (snapshots_iff epochs capacity room _ _).trans ⟨fun h t => congrFun h t, fun h => funext h⟩
 
+/-- The channel has no external prover-data guarantees. Its reads are
+checked by balance, not by assuming a lookup table is correct. -/
+public theorem timeline_guarantees (env : Environment (F p)) (offset : Nat)
+    (bank claim : Fin k → Vector (Expression (F p)) n) :
+    ((timeline bank claim).operations offset).FullGuarantees env := by
+  have flatten (xs : List (Operations (F p)))
+      (good : ∀ ops ∈ xs, ops.FullGuarantees env) : Operations.FullGuarantees env xs.flatten := by
+    induction xs with
+    | nil => simp [Operations.FullGuarantees, Operations.interactions_nil]
+    | cons ops rest ih =>
+      intro i hi
+      rw [List.flatten_cons, Operations.interactions_append] at hi
+      rcases List.mem_append.mp hi with h | h
+      · exact good ops List.mem_cons_self i h
+      · exact ih (fun a ha => good a (List.mem_cons_of_mem _ ha)) i h
+  have mapped (f : Message (Expression (F p)) → ChannelInteraction channel)
+      (ms : List (Message (Expression (F p)))) :
+      Operations.FullGuarantees env (ms.map fun m => Operation.interact (f m).toRaw) := by
+    intro i hi
+    have eq : Operations.interactions (ms.map fun m => Operation.interact (f m).toRaw) =
+        ms.map (fun m => (f m).toRaw) := by
+      simpa only [List.map_map, Function.comp_def] using interactions_map (ms.map fun m => (f m).toRaw)
+    rw [eq] at hi
+    obtain ⟨m, _, rfl⟩ := List.mem_map.mp hi
+    exact (ChannelInteraction.toRaw_guarantees env (f m)).mpr (fun _ _ => trivial)
+  have each (f : Message (Expression (F p)) → ChannelInteraction channel)
+      (snap : Fin k → Vector (Expression (F p)) n) :
+      Operations.FullGuarantees env ((List.ofFn fun t => (messages (t.val : F p) (snap t)).map
+        (fun m => Operation.interact (f m).toRaw)).flatten) := by
+    apply flatten
+    intro ops ho i hi
+    obtain ⟨t, rfl⟩ := List.mem_ofFn.mp ho
+    exact mapped f (messages t.val (snap t)) i hi
+  intro i hi
+  simp only [timeline, Circuit.operations, Operations.interactions_append] at hi
+  rcases List.mem_append.mp hi with h | h
+  · exact each channel.pushed bank i h
+  · exact each channel.pulled claim i h
+
 end Timeline
 
 /-- Epoch zero is the incoming bank. Each later epoch applies one more

@@ -115,6 +115,39 @@ public theorem assemble_interactions {storeProgram loadProgram : Fmir.Program}
   rw [DynamicStore.lower_interactions stored, DynamicLoad.lower_interactions loaded]
   simp only [List.nil_append, List.append_nil]
 
+/-- No external prover-data guarantees are needed by the assembled circuit. -/
+public theorem assemble_guarantees {storeProgram loadProgram : Fmir.Program}
+    {store : FormalCircuit (F p) (DynamicStore.Ports n) (DynamicStore.Output n)}
+    {load : FormalCircuit (F p) (DynamicLoad.Ports n) DynamicLoad.Result}
+    (stored : DynamicStore.lower n storeProgram = some store)
+    (loaded : DynamicLoad.lower n loadProgram = some load)
+    (env : Environment (F p)) (start : Nat)
+    (storeVars : Var (DynamicStore.Ports n) (F p)) (loadAddress : Var U32 (F p))
+    (claims : Fin 2 → Vector (Expression (F p)) n) :
+    ((assemble store load storeVars loadAddress claims).operations start).FullGuarantees env := by
+  unfold Operations.FullGuarantees
+  rw [assemble_interactions stored loaded]
+  exact BankChannel.timeline_guarantees env _ _ _
+
+/-- Balance checks both claims against the assembled circuit's actual bank
+wires, even if the load would return the same word from a stale bank. -/
+public theorem assemble_balance_iff {storeProgram loadProgram : Fmir.Program}
+    {store : FormalCircuit (F p) (DynamicStore.Ports n) (DynamicStore.Output n)}
+    {load : FormalCircuit (F p) (DynamicLoad.Ports n) DynamicLoad.Result}
+    (stored : DynamicStore.lower n storeProgram = some store)
+    (loaded : DynamicLoad.lower n loadProgram = some load)
+    (env : Environment (F p)) (start : Nat)
+    (storeVars : Var (DynamicStore.Ports n) (F p)) (loadAddress : Var U32 (F p))
+    (claims : Fin 2 → Vector (Expression (F p)) n) (room : 4 * n < p) :
+    (Balance.multiset (F := F p)).Balanced
+      (((assemble store load storeVars loadAddress claims).operations start).interactionValues env) ↔
+    ∀ t, (claims t).map (Expression.eval env) =
+      (banks storeVars.2.1 (store.output storeVars start).2 t).map (Expression.eval env) := by
+  have epochs : 2 ≤ p := by have := (Fact.out : p > 512); omega
+  have balance := BankChannel.timeline_iff epochs (by omega : n ≤ p) (by omega : 2 * (2 * n) < p)
+    env (start + store.localLength storeVars) (banks storeVars.2.1 (store.output storeVars start).2) claims
+  simpa only [Operations.interactionValues, assemble_interactions stored loaded, transfer] using balance
+
 /-- Soundness from the constraints and channel balance of the same emitted
 operation list. -/
 public theorem assemble_exec {storeProgram loadProgram : Fmir.Program}
@@ -275,7 +308,7 @@ public theorem lower_exec {candidate : Fmir.Program}
     (loadAddress : Var U32 (F p)) (claims : Fin 2 → Vector (Expression (F p)) n)
     (bound : eval env storeVars = storeInput) (valid : store.Assumptions storeInput)
     (addressValid : (eval env loadAddress : U32 (F p)).Normalized)
-    (holds : ConstraintsHold.Soundness env ((assemble store load storeVars loadAddress claims).operations start))
+    (holds : ((assemble store load storeVars loadAddress claims).operations start).ConstraintsHold env)
     (balanced : (Balance.multiset (F := F p)).Balanced
       (((assemble store load storeVars loadAddress claims).operations start).interactionValues env)) :
     let out := (assemble store load storeVars loadAddress claims).output start
@@ -286,7 +319,22 @@ public theorem lower_exec {candidate : Fmir.Program}
       else .trap .outOfBounds := by
   obtain ⟨s, l, shape, room, stored, loaded⟩ := lower_parts lowered
   rw [shape, exec]
+  have guarantees := assemble_guarantees stored loaded env start storeVars loadAddress claims
   exact assemble_exec stored loaded env start storeVars storeInput loadAddress claims bound valid addressValid
-    holds room balanced
+    (Circuit.can_replace_soundness holds guarantees) room balanced
+
+/-- The canonical consumer wires always balance on a successfully lowered
+arm, independent of constraints and of the assignment to its witnesses. -/
+public theorem lower_balance {candidate : Fmir.Program}
+    {store : FormalCircuit (F p) (DynamicStore.Ports n) (DynamicStore.Output n)}
+    {load : FormalCircuit (F p) (DynamicLoad.Ports n) DynamicLoad.Result}
+    (lowered : lower n candidate = some (store, load))
+    (env : Environment (F p)) (start : Nat)
+    (storeVars : Var (DynamicStore.Ports n) (F p)) (loadAddress : Var U32 (F p)) :
+    let claims := banks storeVars.2.1 (store.output storeVars start).2
+    (Balance.multiset (F := F p)).Balanced
+      (((assemble store load storeVars loadAddress claims).operations start).interactionValues env) := by
+  obtain ⟨_, _, _, room, stored, loaded⟩ := lower_parts lowered
+  exact (assemble_balance_iff stored loaded env start storeVars loadAddress _ room).mpr (fun _ => rfl)
 
 end Revold.CleanLowering.DynamicMemory

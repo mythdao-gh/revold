@@ -42,9 +42,10 @@ update. On failure it reports the exact FMIR trap and leaves the bank
 wires unchanged, even when the first bytes of the word would fit.
 `DynamicMemory.lower` recognizes a single FMIR arm with a runtime store
 followed by a runtime load, and checks the channel interaction budget.
-`lower_exec` relates the assembled constraints and channel balance to
-the original arm. The load observes the post-store bank, and a store trap
-takes precedence over the load.
+`lower_exec` relates the actual Clean constraints and channel balance to
+the original arm without assuming an external prover-data guarantee.
+The load observes the post-store bank, and a store trap takes precedence.
+`lower_balance` proves that claims wired to the two published banks balance.
 
 `CleanLowering.Clock.unroll` composes a verified tick into a finite Clean
 circuit with a proof of the FMIR trace. `GuardedBranch.scheduled` implements
