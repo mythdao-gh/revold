@@ -1,6 +1,6 @@
 # Phase 3 — Clean circuit lowering: progress checkpoint
 
-2026-12-17 · v2 · Baseline: Phase 3 in `PLAN.md`
+2026-12-17 · v3 · Baseline: Phase 3 in `PLAN.md`
 
 ## 1. Headline
 
@@ -11,7 +11,7 @@ General FMIR lowering and Rust equivalence remain open.
 |---|---|---|
 | P3-1 Lower and verify word arithmetic | In progress | Wrapping i32 addition through the actual frontend |
 | P3-2 Constrain guarded dispatcher rows | In progress | Return-or-trap branches and inert padding |
-| P3-3 Interpret storage in Clean | In progress | Closed constant stores over instantiated memory |
+| P3-3 Interpret storage in Clean | In progress | Range-sized banks and versioned reads |
 | P3-4 Compose Wasm and circuit specifications | In progress | Constraint and witness proofs for certified clocks |
 
 ## 2. What it means
@@ -23,6 +23,7 @@ An out-of-bounds store is refused, not compiled into a partial write.
 
 `CompiledClock` composes certified entry and tick circuits with either an inferred acyclic budget or a supplied rank.
 The proof works for arbitrary satisfying assignments. The converse uses Clean’s executable witness interpreter.
+`GuardedStore.published_exec` connects one checked FMIR store diamond to versioned bank claims.
 
 ## 3. Still open
 
@@ -33,5 +34,6 @@ The proof works for arbitrary satisfying assignments. The converse uses Clean’
 
 ## Changelog
 
+- v3: Record versioned reads and guarded-store channel soundness.
 - v2: Record range-sized storage and full-memory reconstruction.
 - v1: Record the verified arithmetic, storage, and clock paths against the Phase 3 briefs.

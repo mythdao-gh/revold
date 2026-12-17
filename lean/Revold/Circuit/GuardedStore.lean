@@ -2,7 +2,7 @@ module
 
 public import Clean.Gadgets.Conditional
 public import Clean.Gadgets.IsZero
-public import Revold.Circuit.DenseBank
+public import Revold.Circuit.BankChannel
 
 set_option autoImplicit false
 
@@ -226,5 +226,57 @@ public theorem lower_exec {n : Nat} {candidate : Fmir.Program}
       rw [offsetOf_eq found]
       exact ⟨(memory_of_spec input out valid spec).1, exec_of_spec fits input out valid spec⟩
     · simp [found, fits] at lowered
+
+/-- At the channel boundary, honest claims use the circuit's actual output
+wires rather than recomputing a speculative store. -/
+@[expose] public def publishedBanks {n : Nat} (c : FormalCircuit (F p) (Ports n) (fields n))
+    (vars : Var (Ports n) (F p)) (start : Nat) (t : Fin 2) : Vector (Expression (F p)) n :=
+  Fin.cases vars.2.1 (fun _ => c.output vars start) t
+
+/-- Publish the input bank at epoch 0 and the selected output at epoch 1.
+The consumer has separate claim wires; the unselected bank is never published. -/
+@[expose] public def publish {n : Nat} (c : FormalCircuit (F p) (Ports n) (fields n))
+    (vars : Var (Ports n) (F p)) (start : Nat)
+    (claims : Fin 2 → Vector (Expression (F p)) n) : Circuit (F p) Unit :=
+  BankChannel.timeline (publishedBanks c vars start) claims
+
+omit [Fact (p > 512)] in
+public theorem publish_iff {n : Nat} (c : FormalCircuit (F p) (Ports n) (fields n))
+    (vars : Var (Ports n) (F p)) (start offset : Nat) (env : Environment (F p))
+    (claims : Fin 2 → Vector (Expression (F p)) n) (epochs : 2 ≤ p) (room : 4 * n < p) :
+    (Balance.multiset (F := F p)).Balanced (((publish c vars start claims).operations offset).interactionValues env) ↔
+      ∀ t, (claims t).map (Expression.eval env) = (publishedBanks c vars start t).map (Expression.eval env) := by
+  apply BankChannel.timeline_iff epochs (by omega)
+  omega
+
+/-- Any satisfying assignment to the checked store circuit and its channel
+consumers gives the exact FMIR result, including the entire final bank. -/
+public theorem published_exec {n : Nat} {candidate : Fmir.Program}
+    {c : FormalCircuit (F p) (Ports n) (fields n)} (lowered : lower n candidate = some c)
+    (vars : Var (Ports n) (F p)) (start offset : Nat) (env : Environment (F p))
+    (input : Ports n (F p)) (bound : eval env vars = input) (valid : c.Assumptions input)
+    (holds : ConstraintsHold.Soundness env ((c.main vars).operations start))
+    (claims : Fin 2 → Vector (Expression (F p)) n) (room : 4 * n < p)
+    (balanced : (Balance.multiset (F := F p)).Balanced
+      (((publish c vars start claims).operations offset).interactionValues env)) :
+    let initial := (claims 0).map (Expression.eval env)
+    let final := (claims 1).map (Expression.eval env)
+    DenseBank.BankBytes final ∧
+      Fmir.exec candidate 2 [.i32 (Addition32.decode input.1), .i32 (Addition32.decode input.2.2)]
+        (DenseBank.decode initial) = .ret [] (DenseBank.decode final) := by
+  have matching := (publish_iff c vars start offset env claims (by have := (Fact.out : p > 512); omega) room).mp balanced
+  have initial : (claims 0).map (Expression.eval env) = input.2.1 := by
+    have h := matching 0
+    change _ = vars.2.1.map (Expression.eval env) at h
+    rw [h]
+    simpa only [circuit_norm] using congrArg (fun x : Ports n (F p) => x.2.1) bound
+  have final : (claims 1).map (Expression.eval env) = eval env (c.output vars start) := by
+    have h := matching 1
+    change _ = (c.output vars start).map (Expression.eval env) at h
+    simpa only [circuit_norm] using h
+  have spec := (c.soundness start env vars input bound valid holds).1
+  dsimp only
+  rw [initial, final]
+  exact lower_exec lowered input _ valid spec
 
 end Revold.CleanLowering.GuardedStore

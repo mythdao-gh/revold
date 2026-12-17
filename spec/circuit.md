@@ -43,6 +43,10 @@ four-byte range before emitting a circuit. The circuit selects the updated
 bank only when the normalized i32 guard is nonzero. `lower_exec` connects
 the selected bank to FMIR. The FMIR evaluator traps on an invalid address
 only in the selected arm; this lowering refuses such addresses.
+`GuardedStore.publish` exposes the input bank and the selected output at
+distinct epochs. `published_exec` proves that satisfying constraints and
+balanced claims imply the exact FMIR result. A claim from the untaken
+store arm cannot substitute for the unchanged bank.
 
 `CleanLowering.BankChannel` preallocates byte messages for the initial
 bank and its post-store snapshot. Messages are keyed by version and byte

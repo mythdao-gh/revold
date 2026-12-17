@@ -308,4 +308,37 @@ private def guardedBank (guard : UInt32) : Option (Array UInt8) := do
   | .trap .outOfBounds => true
   | _ => false
 
+private def zeroGuardCircuit : FormalCircuit (F p1009) (GuardedStore.Ports 6) (fields 6) :=
+  GuardedStore.circuit 6 1
+
+private def zeroGuardVars : Var (GuardedStore.Ports 6) (F p1009) :=
+  (ProvableType.const (M := U32) (U32.fromUInt32 0), channelBank, channelWord)
+
+private def zeroGuardEnv : Environment (F p1009) :=
+  let hint := ProverHint.empty (F p1009)
+  (ProverEnvironment.fromArray ((zeroGuardCircuit.main zeroGuardVars).witgen hint)
+    (fun _ _ => #[]) hint).toEnvironment
+
+private def zeroGuardBalance (claim : Fin 2 → Vector (Expression (F p1009)) 6) : Prop :=
+  (Balance.multiset (F := F p1009)).Balanced
+    (((GuardedStore.publish zeroGuardCircuit zeroGuardVars 0 claim).operations 0).interactionValues zeroGuardEnv)
+
+example : zeroGuardBalance (GuardedStore.publishedBanks zeroGuardCircuit zeroGuardVars 0) := by
+  apply (GuardedStore.publish_iff _ _ _ _ _ _ (by decide) (by decide)).mpr
+  intro t
+  rfl
+
+-- Claiming a byte written by the inactive arm cannot balance against the
+-- actual output of the zero-guard circuit.
+example : ¬zeroGuardBalance (fun t => if t = 0 then channelBank else expectedSnapshots 1) := by
+  intro accepted
+  have h := (GuardedStore.publish_iff _ _ _ _ _ _ (by decide) (by decide)).mp accepted (1 : Fin 2)
+  have byte := congrArg (fun bank : Vector (F p1009) 6 => bank[1].val) h
+  have different : ((expectedSnapshots 1).map (Expression.eval zeroGuardEnv))[1].val ≠
+      ((GuardedStore.publishedBanks zeroGuardCircuit zeroGuardVars 0 1).map
+        (Expression.eval zeroGuardEnv))[1].val := by
+    native_decide
+  rw [ite_eq_right (by decide : (1 : Fin 2) ≠ 0)] at byte
+  exact different byte
+
 end Revold.CleanLowering.Regression
