@@ -39,6 +39,9 @@ private def source (op : Wasm.BinOp) : Wasm.Module :=
 #guard (ClosedAddition32.compile (p := p1009) [] (source .add) 0).isSome
 #guard (ClosedAddition32.compile (p := p1009) [] (source .sub) 0).isNone
 #guard (ClosedAddition32.compile (p := p1009) [] (source .add) 1).isNone
+-- Even a memory-free body needs a valid initialized module.
+#guard (ClosedAddition32.compile (p := p1009) []
+  { (source .add) with data := #[⟨0, #[42], true⟩] } 0).isNone
 #guard (ClosedAddition32.compile (p := p1009) []
   { (source .add) with types := #[⟨[.i32], [.i32]⟩] } 0).isNone
 #guard (ClosedAddition32.compile (p := p1009) []

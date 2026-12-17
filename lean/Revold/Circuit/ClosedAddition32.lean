@@ -78,10 +78,11 @@ public theorem operands_eq {candidate : Fmir.Program} {x y : UInt32}
     · contradiction
 
 /-- Compile a closed, one-tick addition through the actual Wasm and FMIR
-passes. Reject any other tick count or body shape. -/
+passes. Reject invalid module initialization and other body shapes. -/
 @[expose] public def compile (bounds : List Nat) (m : Wasm.Module) (fid : Smir.FuncId) :
     Option (FormalCircuit (F p) unit U32) := do
   if !m.hasSignature fid ⟨[], [.i32]⟩ then none else
+  let _ ← m.instantiate
   let (candidate, ticks) ← Theorems.AcyclicPipeline.compile bounds m fid
   if ticks ≠ 1 then none else
     let (x, y) ← operands candidate
@@ -99,6 +100,7 @@ public theorem compile_spec (bounds : List Nat) (m : Wasm.Module) (fid : Smir.Fu
   unfold compile at compiled
   split at compiled
   · contradiction
+  rw [instantiated] at compiled
   cases hc : Theorems.AcyclicPipeline.compile bounds m fid with
   | none => simp [hc] at compiled
   | some pair =>
