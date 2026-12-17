@@ -45,7 +45,7 @@ this table honest — a row is `proven` only when its theorem exists and compile
 | FMIR→Clean dense bank | L2↔L3 | `DenseBank.lower_exec` | **proven** for in-bounds static store/readback with the entire bank exposed; no memory channel yet |
 | FMIR→Clean runtime i32 load | L2↔L3 | `DynamicLoad.lower_exec` | **proven** for one dense-bank load, including the exact out-of-bounds trap |
 | FMIR→Clean runtime i32 store | L2↔L3 | `DynamicStore.lower_exec` | **proven** for one dense-bank store, including the bounds trap and no partial write |
-| Runtime store followed by load | L2↔L3 | `DynamicMemory.assemble_exec` | **proven** for two checked FMIR programs linked by a versioned bank; preserves trap precedence |
+| Runtime store followed by load | L2↔L3 | `DynamicMemory.lower_exec` | **proven** for a checked FMIR arm linked by a versioned bank; preserves trap precedence |
 | Dense-bank channel balance | L2↔L3 | `BankChannel.timeline_iff`, `timeline_memory`, `timeline_load` | **proven** for finite static store sequences and in-bounds reads from any snapshot |
 | Checked static store sequences | L2↔L3 | `StaticStores.lowerProgram_correct` | **proven** for constant stores with checked capacity; general runtime memory traces and page tables remain open |
 | Wasm→Clean closed constant stores | L0↔L3 | `ResolveStores.compile_correct` | **proven** for accepted closed store-only functions, with instantiated memory and balanced channels |

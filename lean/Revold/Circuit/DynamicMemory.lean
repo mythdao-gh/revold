@@ -150,4 +150,143 @@ public theorem assemble_exec {storeProgram loadProgram : Fmir.Program}
   dsimp only [assemble, Circuit.output]
   simpa only [circuit_norm] using exactResult
 
+/-- One FMIR arm shares a bank between a runtime store and a subsequent load.
+The three arguments are the store base, store word, and load base. -/
+@[expose] public def program (storeOffset loadOffset : Nat) : Fmir.Program :=
+  ⟨0, 4, #[⟨[], #[.store storeOffset 0 1, .load loadOffset 2 3], .ret [3]⟩]⟩
+
+/-- Splitting the memory arm at the store preserves its result and trap order. -/
+public theorem exec (storeOffset loadOffset : Nat) (base word readBase : UInt32) (mem : ByteArray) :
+    Fmir.exec (program storeOffset loadOffset) 1 [.i32 base, .i32 word, .i32 readBase] mem =
+      thenLoad (Fmir.exec (DynamicStore.program storeOffset) 1 [.i32 base, .i32 word] mem)
+        (DynamicLoad.program loadOffset) readBase := by
+  let st : Smir.St := ⟨#[.i32 base, .i32 word, .i32 readBase, .i32 0], mem⟩
+  let bank := Smir.writeU32Le mem (base.toNat + storeOffset) word
+  let written : Smir.St := { st with mem := bank }
+  have storeStep : Smir.stepInstr st (.store storeOffset 0 1) =
+      if base.toNat + storeOffset + 4 ≤ mem.size then .ok written else .error .outOfBounds := rfl
+  have loadStep : Smir.stepInstr written (.load loadOffset 2 3) =
+      if readBase.toNat + loadOffset + 4 ≤ bank.size then
+        .ok ⟨#[.i32 base, .i32 word, .i32 readBase,
+          .i32 (Smir.readU32Le bank (readBase.toNat + loadOffset))], bank⟩
+      else .error .outOfBounds := rfl
+  have dispatch : Fmir.step (program storeOffset loadOffset).arms 0 st =
+      if base.toNat + storeOffset + 4 ≤ mem.size then
+        if readBase.toNat + loadOffset + 4 ≤ bank.size then
+          .ret [.i32 (Smir.readU32Le bank (readBase.toNat + loadOffset))] bank
+        else .trap .outOfBounds
+      else .trap .outOfBounds := by
+    change (match Smir.runInstrsFrom st #[.store storeOffset 0 1, .load loadOffset 2 3] 0 with
+      | .error reason => Fmir.Step.trap reason
+      | .ok next => Fmir.Step.ret [next.env[3]?.getD (.i32 0)] next.mem) = _
+    rw [Theorems.Cfg.runInstrsFrom_zero]
+    change (match Theorems.StraightLine.execFrom st [.store storeOffset 0 1, .load loadOffset 2 3] with
+      | .error reason => Fmir.Step.trap reason
+      | .ok next => Fmir.Step.ret [next.env[3]?.getD (.i32 0)] next.mem) = _
+    by_cases fits : base.toNat + storeOffset + 4 ≤ mem.size
+    · by_cases readFits : readBase.toNat + loadOffset + 4 ≤ bank.size <;>
+        simp only [Theorems.StraightLine.execFrom, storeStep, loadStep, fits, readFits, ite_true, ite_false]
+      rfl
+    · simp only [Theorems.StraightLine.execFrom, storeStep, fits, ite_false]
+  change Fmir.run (program storeOffset loadOffset).arms 1 0 st = _
+  rw [Fmir.run, dispatch, DynamicStore.exec]
+  by_cases fits : base.toNat + storeOffset + 4 ≤ mem.size
+  · rw [ite_eq_left fits, ite_eq_left fits]
+    change _ = Fmir.exec (DynamicLoad.program loadOffset) 1 [.i32 readBase] bank
+    rw [DynamicLoad.exec]
+    by_cases readFits : readBase.toNat + loadOffset + 4 ≤ bank.size <;>
+      simp only [readFits, ite_true, ite_false]
+  · simp only [fits, ite_false, thenLoad]
+
+/-- Check the entire arm before splitting it. In particular, the load must
+read slot 2 and the return must observe the load's destination. -/
+@[expose] public def offsetsOf (candidate : Fmir.Program) : Option (Nat × Nat) :=
+  match candidate.entry, candidate.nVals, candidate.arms.toList with
+  | 0, 4, [⟨[], body, .ret [3]⟩] =>
+    match body.toList with
+    | [.store s 0 1, .load l 2 3] => some (s, l)
+    | _ => none
+  | _, _, _ => none
+
+private theorem offsetsOf_eq {candidate : Fmir.Program} {s l : Nat}
+    (found : offsetsOf candidate = some (s, l)) : candidate = program s l := by
+  cases candidate with
+  | mk entry slots arms =>
+    unfold offsetsOf at found
+    split at found
+    · rename_i body he hs ha
+      split at found
+      · rename_i _ _ hb
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found)
+        have armsEq := congrArg List.toArray ha
+        have bodyEq := congrArg List.toArray hb
+        simp at armsEq bodyEq
+        change entry = 0 at he
+        change slots = 4 at hs
+        rw [he, hs, armsEq, bodyEq]
+        rfl
+      · contradiction
+    · contradiction
+
+/-- Select the store/load pair from one FMIR arm and check the interaction
+count before emitting any bank messages. -/
+@[expose] public def lower (n : Nat) (candidate : Fmir.Program) :
+    Option (FormalCircuit (F p) (DynamicStore.Ports n) (DynamicStore.Output n) ×
+      FormalCircuit (F p) (DynamicLoad.Ports n) DynamicLoad.Result) := do
+  let (s, l) ← offsetsOf candidate
+  if 4 * n < p then
+    let store ← DynamicStore.lower n (DynamicStore.program s)
+    let load ← DynamicLoad.lower n (DynamicLoad.program l)
+    some (store, load)
+  else none
+
+private theorem lower_parts {candidate : Fmir.Program}
+    {store : FormalCircuit (F p) (DynamicStore.Ports n) (DynamicStore.Output n)}
+    {load : FormalCircuit (F p) (DynamicLoad.Ports n) DynamicLoad.Result}
+    (lowered : lower n candidate = some (store, load)) :
+    ∃ s l, candidate = program s l ∧ 4 * n < p ∧
+      DynamicStore.lower n (DynamicStore.program s) = some store ∧
+      DynamicLoad.lower n (DynamicLoad.program l) = some load := by
+  unfold lower at lowered
+  cases found : offsetsOf candidate with
+  | none => simp [found] at lowered
+  | some pair =>
+    obtain ⟨s, l⟩ := pair
+    by_cases room : 4 * n < p
+    · cases hs : DynamicStore.lower (p := p) n (DynamicStore.program s) with
+      | none => simp [found, room, hs] at lowered
+      | some sc =>
+        cases hl : DynamicLoad.lower (p := p) n (DynamicLoad.program l) with
+        | none => simp [found, room, hs, hl] at lowered
+        | some lc =>
+          simp [found, room, hs, hl] at lowered
+          obtain ⟨rfl, rfl⟩ := lowered
+          exact ⟨s, l, offsetsOf_eq found, room, hs, hl⟩
+    · simp [found, room] at lowered
+
+/-- The assembled constraints and channel balance determine the result of
+the original FMIR arm, not just the results of the two component programs. -/
+public theorem lower_exec {candidate : Fmir.Program}
+    {store : FormalCircuit (F p) (DynamicStore.Ports n) (DynamicStore.Output n)}
+    {load : FormalCircuit (F p) (DynamicLoad.Ports n) DynamicLoad.Result}
+    (lowered : lower n candidate = some (store, load))
+    (env : Environment (F p)) (start : Nat)
+    (storeVars : Var (DynamicStore.Ports n) (F p)) (storeInput : DynamicStore.Ports n (F p))
+    (loadAddress : Var U32 (F p)) (claims : Fin 2 → Vector (Expression (F p)) n)
+    (bound : eval env storeVars = storeInput) (valid : store.Assumptions storeInput)
+    (addressValid : (eval env loadAddress : U32 (F p)).Normalized)
+    (holds : ConstraintsHold.Soundness env ((assemble store load storeVars loadAddress claims).operations start))
+    (balanced : (Balance.multiset (F := F p)).Balanced
+      (((assemble store load storeVars loadAddress claims).operations start).interactionValues env)) :
+    let out := (assemble store load storeVars loadAddress claims).output start
+    Fmir.exec candidate 1 [.i32 (Addition32.decode storeInput.1), .i32 (Addition32.decode storeInput.2.2),
+      .i32 (Addition32.decode (eval env loadAddress))] (DenseBank.decode storeInput.2.1) =
+      if Expression.eval env out.1 = 1 ∧ Expression.eval env out.2.1.1 = 1 then
+        .ret [.i32 (Addition32.decode (eval env out.2.1.2))] (DenseBank.decode (out.2.2.map (Expression.eval env)))
+      else .trap .outOfBounds := by
+  obtain ⟨s, l, shape, room, stored, loaded⟩ := lower_parts lowered
+  rw [shape, exec]
+  exact assemble_exec stored loaded env start storeVars storeInput loadAddress claims bound valid addressValid
+    holds room balanced
+
 end Revold.CleanLowering.DynamicMemory

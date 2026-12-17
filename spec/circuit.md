@@ -40,10 +40,11 @@ flag and zero word otherwise. The effective address does not wrap.
 `DynamicStore.lower` uses the same address checks to select a four-byte
 update. On failure it reports the exact FMIR trap and leaves the bank
 wires unchanged, even when the first bytes of the word would fit.
-`DynamicMemory.assemble` connects a runtime store to a runtime load
-through the versioned bank channel. `assemble_exec` starts from the
-emitted constraints and transfer balance. The load observes the
-post-store bank, and a store trap takes precedence over the load.
+`DynamicMemory.lower` recognizes a single FMIR arm with a runtime store
+followed by a runtime load, and checks the channel interaction budget.
+`lower_exec` relates the assembled constraints and channel balance to
+the original arm. The load observes the post-store bank, and a store trap
+takes precedence over the load.
 
 `CleanLowering.Clock.unroll` composes a verified tick into a finite Clean
 circuit with a proof of the FMIR trace. `GuardedBranch.scheduled` implements
