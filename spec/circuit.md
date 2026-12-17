@@ -54,11 +54,12 @@ sequence. The emitted interactions balance, and the output bank decodes
 to the original FMIR program’s final memory.
 
 `CleanLowering.CompiledClock` connects a certified tick and entry circuit
-to an accepted acyclic Wasm translation. Its soundness theorem starts
-from Clean constraints on arbitrary assignments. The converse runs
-Clean’s executable witness interpreter, provided its wire reads are
-well-founded and the inputs are correctly bound. This is a composition
-theorem, not a general tick emitter or a Rust witness proof.
+to an accepted Wasm translation. The budget may be inferred for an acyclic
+program or supplied by a state-rank certificate for admitted inputs.
+Soundness starts from Clean constraints on arbitrary assignments. The
+converse runs Clean’s witness interpreter with well-founded wire reads and
+correctly bound inputs. This does not supply a general tick emitter or a Rust
+witness proof.
 
 General guarded arm effects, parameter reads in the Wasm frontend,
 runtime memory addresses, page tables, and wiring storage into the

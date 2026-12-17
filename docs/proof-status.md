@@ -46,7 +46,7 @@ this table honest — a row is `proven` only when its theorem exists and compile
 | Checked static store sequences | L2↔L3 | `StaticStores.lowerProgram_correct` | **proven** for constant stores with checked capacity; runtime addresses and page tables remain open |
 | Wasm→Clean closed i32 addition | L0↔L3 | `ClosedAddition32.compile_spec` | **proven** for a checked two-constant addition lowered through the actual frontend |
 | Rust arithmetic ≡ Lean arithmetic (Hax) | L1 | `hax/Arithmetic.lean` | **proven** for wrapping add/sub/mul at both widths; full evaluator and decoder equivalence open |
-| Wasm→Clean scheduled circuit | L0↔L3 | `CompiledClock.constraints_sound`, `witness_of_source` | **proven** for certified entry and tick circuits at an inferred acyclic budget; general lowering remains open |
+| Wasm→Clean scheduled circuit | L0↔L3 | `CompiledClock.constraints_sound`, `witness_of_source` and bounded variants | **proven** with certified entry and tick circuits and an inferred acyclic or supplied state-rank budget |
 | Witness generator satisfies Completeness | L3 | `CompiledClock.witness_correct` | **proven** for Clean’s interpreter given well-founded wire reads and bound inputs; Hax-extracted Rust generator not started |
 | Backend inheritance (Plonky3, R1CS) | L3→L4 | Clean's existing theorems | inherited |
 
