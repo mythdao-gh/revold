@@ -226,7 +226,7 @@ private def acyclicSwitch (selector : UInt32) : Smir.Func :=
 
 private def runsWithCheckedBudget (selector : UInt32) : Bool :=
   let f := acyclicSwitch selector
-  match AcyclicFuel.check f #[2, 1, 0] with
+  match AcyclicFuel.infer f with
   | some 6 =>
     match Smir.execFunc #[f] 0 6 [] zeroWord with
     | .ret [.i32 9] mem => mem == zeroWord
@@ -245,8 +245,21 @@ private def runsWithCheckedBudget (selector : UInt32) : Bool :=
   #[2, 1, 0]).isNone
 
 -- A self-loop is rejected even with loop-bound metadata.
-#guard (AcyclicFuel.check
-  { acyclicSwitch 0 with blocks := #[⟨[], #[], .jmp 0 []⟩], loopBounds := [(0, 1)] }
-  #[0]).isNone
+#guard (AcyclicFuel.infer
+  { acyclicSwitch 0 with blocks := #[⟨[], #[], .jmp 0 []⟩], loopBounds := [(0, 1)] }).isNone
+
+-- Real module output uses the same inferred budget, without a supplied rank.
+#guard match Smir.FromWasm.transModule [] initialModule with
+  | none => false
+  | some m =>
+    match m.funcs[1]? with
+    | none => false
+    | some f =>
+      match AcyclicFuel.infer f with
+      | some 2 =>
+        match Smir.execFunc m.funcs 1 2 [] zeroWord with
+        | .ret [.i32 9] final => final == zeroWord
+        | _ => false
+      | _ => false
 
 end Revold.Theorems.CompilerRegression

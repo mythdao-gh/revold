@@ -1,6 +1,8 @@
 module
 
 public import Revold.Theorems.TargetFuel
+public import Revold.Theorems.CompilerSites
+public import Revold.Theorems.SmirFuel
 
 set_option autoImplicit false
 
@@ -32,6 +34,20 @@ execution outcome. A successful budget is uniform over arguments and memory. -/
       (List.range f.blocks.size).all (checkBlock f.blocks ranks) then
     some (2 * (rankAt ranks f.entry + 1))
   else none
+
+/-- Propose a reverse topological rank by propagating successor ranks once
+per block. A sink stays at zero. The proposal is not trusted: `infer`
+checks every edge before using it. -/
+public def propose (f : Func) : Array Nat :=
+  (List.range f.blocks.size).foldl (fun ranks _ =>
+    f.blocks.map fun blk =>
+      ((successors blk.term).getD []).foldl
+        (fun best dst => max best (rankAt ranks dst + 1)) 0)
+    (Array.replicate f.blocks.size 0)
+
+/-- Derive a uniform budget without a caller-provided ranking. Reject any
+proposal that cannot certify a call-free acyclic CFG. -/
+@[expose] public def infer (f : Func) : Option Nat := check f (propose f)
 
 private def route (edges : List BlockId) : Visit → Prop
   | .next dst _ => dst ∈ edges
@@ -137,5 +153,49 @@ public theorem check_sound {f : Func} {ranks : Array Nat} {budget : Nat}
     cases checked
     exact (ranked f.blocks ranks h.2.2).execFunc funcs fid found args mem h.2.1 fuel ample
   · contradiction
+
+/-- Inference is sound independently of how well the proposal algorithm
+finds rankings. The checker is the only source of the termination guarantee. -/
+public theorem infer_sound {f : Func} {budget : Nat}
+    (inferred : infer f = some budget) (funcs : Array Func)
+    (fid : FuncId) (found : funcs[fid]? = some f) (args : List Value) (mem : ByteArray)
+    (fuel : Nat) (ample : budget ≤ fuel) : execFunc funcs fid fuel args mem ≠ .timeout :=
+  check_sound (show check f (propose f) = some budget from inferred) funcs fid found args mem fuel ample
+
+/-- The inferred budget realizes every finished execution of the function,
+even when its original fuel witness was larger than that budget. -/
+public theorem infer_exact {f : Func} {budget : Nat}
+    (inferred : infer f = some budget) (funcs : Array Func) (fid : FuncId)
+    (found : funcs[fid]? = some f) (args : List Value) (mem : ByteArray)
+    (res : Res) (finished : res ≠ .timeout) :
+    execFunc funcs fid budget args mem = res ↔ ∃ fuel, execFunc funcs fid fuel args mem = res := by
+  constructor
+  · intro ran
+    exact ⟨budget, ran⟩
+  · rintro ⟨fuel, ran⟩
+    have bounded := infer_sound inferred funcs fid found args mem budget (Nat.le_refl _)
+    have left := SmirFuel.execFunc_of_le funcs fid args mem (Nat.le_max_left budget fuel) rfl bounded
+    have right := SmirFuel.execFunc_of_le funcs fid args mem (Nat.le_max_right budget fuel) ran finished
+    exact left.symm.trans right
+
+/-- For an accepted Wasm function and an inferred acyclic budget, one fixed
+SMIR run suffices for both directions of interpreter equivalence. -/
+public theorem transModule_equiv_at_budget (bounds : List Nat) (m : Wasm.Module) (out : Module)
+    (fid : FuncId) (wf : Wasm.Func) (f : Func) (args : List Value)
+    (mi : Wasm.ModuleInst) (ws : Wasm.St) (res : Res) (budget : Nat)
+    (translated : FromWasm.transModule bounds m = some out)
+    (lookup : m.funcs[fid]? = some wf) (found : out.funcs[fid]? = some f)
+    (empty : ws.stack = []) (inferred : infer f = some budget) :
+    execFunc out.funcs fid budget args ws.mem = res ↔
+      ∃ exit, Reachability.Reaches mi ⟨wf.body.toList, ws⟩ exit ∧ Reachability.ResultMatches exit res := by
+  have bounded := infer_sound inferred out.funcs fid found args ws.mem budget (Nat.le_refl _)
+  by_cases finished : res = .timeout
+  · subst res
+    constructor
+    · exact fun h => (bounded h).elim
+    · rintro ⟨_, _, h⟩
+      cases h
+  · exact (infer_exact inferred out.funcs fid found args ws.mem res finished).trans
+      (CompilerSites.transModule_equiv bounds m out fid wf args mi ws res translated lookup empty finished)
 
 end Revold.Theorems.AcyclicFuel

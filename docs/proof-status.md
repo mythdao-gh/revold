@@ -27,7 +27,7 @@ this table honest — a row is `proven` only when its theorem exists and compile
 | Compiler forward preservation and equivalence | L0↔L1 | `transFunc_preserves`, `transFunc_equiv` (Theorems/CompilerSites) | **proven, sorry-free**; for a source exit at fuel `s`, target fuel `2 * 3^s` suffices |
 | Indexed module translation equivalence | L0↔L1 | `transModule_lookup`, `transModule_equiv` | **proven** for indexed functions in accepted modules |
 | Call-free target fuel accounting | L1 | `Trace.exec`, `Ranked.execFunc` (Theorems/TargetFuel) | **proven, sorry-free**; a certified decreasing rank bounds visits, not inferred from loop metadata |
-| Acyclic target fuel | L1 | `AcyclicFuel.check_sound` | **proven**: executable rank checker certifies a uniform budget for call-free acyclic CFGs |
+| Acyclic target fuel | L1 | `AcyclicFuel.transModule_equiv_at_budget` | **proven**: a checked, inferred budget realizes both directions of interpreter equivalence for accepted acyclic functions |
 | Translated empty Wasm block | L1→L0 | `transFunc_empty_block_complete`, `transFunc_empty_block_runs` (Theorems/Reachability) | **proven, sorry-free**; entry jumps to a distinct join block, returning at fuel 4 |
 | SMIR passes (fold/DCE/CSE) | L1 | per-pass preservation | not started |
 | SMIR→FMIR (inline, mux-loop, unroll) | L1→L2 | composite equivalence | not started |

@@ -127,10 +127,11 @@ each interpreter may use its own fuel.
 `Theorems/TargetFuel.lean` proves that two fuel units per certified block
 visit suffice. A decreasing rank on reachable states bounds the visit
 count; loop declarations alone do not establish such a rank.
-`Theorems/AcyclicFuel.lean` checks a proposed reverse topological rank
+`Theorems/AcyclicFuel.lean` infers and checks a reverse topological rank
 against every block and edge, including unselected switch destinations.
-The resulting budget excludes timeout for any entry arguments and memory.
-This check does not validate operand types or rule out runtime traps.
+For accepted acyclic functions, `transModule_equiv_at_budget` proves both
+directions of interpreter equivalence at one fixed target budget. The check
+does not validate operand types or rule out runtime traps.
 
 These results compare the implemented interpreters, not the WebAssembly
 standard. The translator lowers `br_table` when all target labels agree
