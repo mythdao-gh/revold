@@ -179,6 +179,7 @@ public abbrev ClosedBank (p : Nat) [Fact p.Prime] :=
   Σ n : Nat, Circuit (F p) Unit × Vector (Expression (F p)) n
 
 @[expose] public def compile (bounds : List Nat) (m : Wasm.Module) (fid : Nat) : Option (ClosedBank p) := do
+  if !m.hasSignature fid ⟨[], []⟩ then none else
   let mi ← m.instantiate
   let (candidate, ticks) ← AcyclicPipeline.compile bounds m fid
   if ticks ≠ 1 then none else
@@ -195,6 +196,8 @@ public theorem compile_correct (bounds : List Nat) (m : Wasm.Module) (fid : Nat)
       ∃ exit, Reachability.Reaches mi ⟨wf.body.toList, ⟨#[], [], mi.initialMemory⟩⟩ exit ∧
         Reachability.ResultMatches exit (.ret [] (DenseBank.decode (out.2.2.map (Expression.eval env)))) := by
   unfold compile at compiled
+  split at compiled
+  · contradiction
   rw [instantiated] at compiled
   cases pipeline : AcyclicPipeline.compile bounds m fid with
   | none => simp [pipeline] at compiled

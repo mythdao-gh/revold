@@ -81,6 +81,7 @@ public theorem operands_eq {candidate : Fmir.Program} {x y : UInt32}
 passes. Reject any other tick count or body shape. -/
 @[expose] public def compile (bounds : List Nat) (m : Wasm.Module) (fid : Smir.FuncId) :
     Option (FormalCircuit (F p) unit U32) := do
+  if !m.hasSignature fid ⟨[], [.i32]⟩ then none else
   let (candidate, ticks) ← Theorems.AcyclicPipeline.compile bounds m fid
   if ticks ≠ 1 then none else
     let (x, y) ← operands candidate
@@ -96,6 +97,8 @@ public theorem compile_spec (bounds : List Nat) (m : Wasm.Module) (fid : Smir.Fu
       Theorems.Reachability.Reaches mi ⟨wf.body.toList, ⟨#[], [], mi.initialMemory⟩⟩ exit ∧
       Theorems.Reachability.ResultMatches exit (.ret [.i32 (Addition32.decode out)] mi.initialMemory) := by
   unfold compile at compiled
+  split at compiled
+  · contradiction
   cases hc : Theorems.AcyclicPipeline.compile bounds m fid with
   | none => simp [hc] at compiled
   | some pair =>

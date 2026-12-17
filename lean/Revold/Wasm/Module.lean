@@ -72,4 +72,10 @@ public structure Module where
   data : Array DataSegment := #[]
 deriving Repr
 
+/-- Check a declared signature without assuming that the module was validated. -/
+@[expose] public def Module.hasSignature (m : Module) (fid : Nat) (expected : FuncType) : Bool :=
+  match m.funcs[fid]?.bind (fun f => m.types[f.typeIdx]?) with
+  | some sig => decide (sig = expected)
+  | none => false
+
 end Revold.Wasm

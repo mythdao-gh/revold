@@ -38,6 +38,10 @@ private def source (op : Wasm.BinOp) : Wasm.Module :=
 #guard (ClosedAddition32.compile (p := p1009) [] (source .add) 0).isSome
 #guard (ClosedAddition32.compile (p := p1009) [] (source .sub) 0).isNone
 #guard (ClosedAddition32.compile (p := p1009) [] (source .add) 1).isNone
+#guard (ClosedAddition32.compile (p := p1009) []
+  { (source .add) with types := #[⟨[.i32], [.i32]⟩] } 0).isNone
+#guard (ClosedAddition32.compile (p := p1009) []
+  { (source .add) with types := #[⟨[], [.i64]⟩] } 0).isNone
 
 -- Lower actual Wasm, generate its Clean witness, and decode the output.
 private def compiledSum : Option UInt32 := do
@@ -252,5 +256,9 @@ private def compiledStoreBytes (offset : Nat) : Option (Array UInt8) := do
 
 #guard compiledStoreBytes 0 == some #[9, 0x78, 0xef, 0xcd, 0xab, 0x90, 0]
 #guard (compiledStoreBytes 65532).isNone
+#guard (ResolveStores.compile (p := pBabybear) []
+  { (storeSource 0) with types := #[⟨[.i32], []⟩] } 0).isNone
+#guard (ResolveStores.compile (p := pBabybear) []
+  { (storeSource 0) with types := #[⟨[], [.i32]⟩] } 0).isNone
 
 end Revold.CleanLowering.Regression
