@@ -4,6 +4,7 @@ import Revold.Theorems.Flatten
 import Revold.Theorems.AcyclicPipeline
 import Revold.Theorems.Countdown
 import Revold.Theorems.ModuleFuel
+import Revold.Fmir.Indirect
 
 set_option autoImplicit false
 
@@ -381,5 +382,32 @@ private def runAtModuleBudget (f : Smir.Func) (budget : Nat) : Option Smir.Res :
   | _ => false
 
 #guard (ModuleFuel.infer #[{ callTwice with blocks := callTwice.blocks.set! 0 ⟨[], #[], .call 0 [] [0] 1 []⟩ }, smirStore] 0).isNone
+
+-- Slot resolution has priority over reading arguments. Slot 0 takes a
+-- typed edge; invalid slots trap even if the supplied argument is missing.
+private def runResolvedEdge (selector : Smir.Value) (arg : Smir.ValId) : Smir.Res :=
+  let transfer := Fmir.Indirect.lower #[smirStore, { smirStore with signature := ⟨[], [.i64]⟩ }]
+    ⟨[], [.i32]⟩ #[some 0, none, some 1, some 99] 0 [arg] (fun _ => 1)
+  let p : Fmir.Program := ⟨0, 3, #[⟨[], #[], transfer⟩, ⟨[(2, .i32)], #[], .ret [2]⟩]⟩
+  Fmir.exec p 2 [selector, .i32 9] zeroWord
+
+#guard match runResolvedEdge (.i32 0) 1 with
+  | .ret [.i32 9] mem => mem == zeroWord
+  | _ => false
+
+#guard match runResolvedEdge (.i32 2) 99 with
+  | .trap .indirectCallTypeMismatch => true
+  | _ => false
+
+private def undefinedEdge (slot : UInt32) : Bool :=
+  match runResolvedEdge (.i32 slot) 99 with
+  | .trap .undefinedElem => true
+  | _ => false
+
+#guard undefinedEdge 1 && undefinedEdge 3 && undefinedEdge 4
+
+#guard match runResolvedEdge (.i64 0) 1 with
+  | .trap .unreachable => true
+  | _ => false
 
 end Revold.Theorems.CompilerRegression

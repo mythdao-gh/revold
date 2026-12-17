@@ -44,5 +44,10 @@ entry bound over admitted inputs. `Countdown.budget` constructs one for a
 typed back edge that decrements a nonzero counter. General loop bounds are
 not inferred by this theorem.
 
+`Fmir.Indirect.lower` pre-resolves immutable slots to edge destinations or
+trap reasons. `step_lower` proves that the dispatcher preserves exact
+resolution, including failed slots before argument binding. It does not
+allocate callee frames or splice continuations.
+
 Call elimination, concrete-loop unrolling, and the Clean encoding of guarded
 state transitions are separate work.

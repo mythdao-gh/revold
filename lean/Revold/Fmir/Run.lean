@@ -15,6 +15,8 @@ public inductive Transfer where
   | branch (cond : ValId) (yes : BlockId) (yesArgs : List ValId)
       (no : BlockId) (noArgs : List ValId)
   | select (selector : ValId) (targets : Array BlockId) (fallback : BlockId) (args : List ValId)
+  /-- A pre-resolved indirect edge: a failed slot traps before binding arguments. -/
+  | selectChecked (selector : ValId) (targets : Array (Except Trap BlockId)) (args : List ValId)
   | ret (values : List ValId)
 
 public structure Arm where
@@ -55,6 +57,13 @@ public inductive Step where
       | .select selector targets fallback args =>
         match next.env[selector]? with
         | some (.i32 c) => jump arms (targets[c.toNat]?.getD fallback) args next
+        | _ => .trap .unreachable
+      | .selectChecked selector targets args =>
+        match next.env[selector]? with
+        | some (.i32 c) =>
+          match targets[c.toNat]?.getD (.error .undefinedElem) with
+          | .ok dst => jump arms dst args next
+          | .error reason => .trap reason
         | _ => .trap .unreachable
       | .ret values => .ret (values.map (fun id => next.env[id]?.getD (.i32 0))) next.mem
 
