@@ -1,0 +1,172 @@
+module
+
+public import Clean.Gadgets.Conditional
+public import Clean.Gadgets.IsZero
+public import Revold.Circuit.DenseBank
+
+set_option autoImplicit false
+
+namespace Revold.CleanLowering.GuardedStore
+
+variable {p : Nat} [Fact p.Prime] [Fact (p > 512)]
+
+/-- A normalized i32 guard, a byte bank, and the word to store. -/
+public abbrev Ports (n : Nat) := ProvablePair U32 (DenseBank.Ports n)
+
+/-- Select the unchanged bank when the guard is zero. The speculative
+wire expressions do not emit interactions or constrain the inactive bank. -/
+@[expose] public def main {n : Nat} (addr : Nat) (input : Var (Ports n) (F p)) :
+    Circuit (F p) (Var (fields n) (F p)) := do
+  let zero ← Gadgets.IsZero.circuit (M := U32) input.1
+  Gadgets.Conditional.circuit (M := fields n)
+    ⟨zero, input.2.1, DenseBank.write input.2.1 addr input.2.2⟩
+
+omit [Fact (p > 512)] in
+private theorem eval_word (env : Environment (F p)) (word : Var U32 (F p)) :
+    word.map (Expression.eval env) = eval env word := by
+  cases word with
+  | mk a b c d => exact (U32.eval_of_literal env a b c d).symm
+
+omit [Fact (p > 512)] in
+private theorem zero_iff (word : U32 (F p)) (valid : word.Normalized) :
+    Addition32.decode word = 0 ↔ word = 0 := by
+  rw [← UInt32.toNat_inj, Addition32.decode_toNat _ valid]
+  exact (U32.value_zero_iff_zero valid).trans (by rw [U32.value_zero])
+
+omit [Fact (p > 512)] in
+private theorem bit_of_test (test : Prop) [Decidable test] {z : F p}
+    (h : z = if test then 1 else 0) : IsBool z := by
+  rw [h]
+  split
+  · exact Or.inr rfl
+  · exact Or.inl rfl
+
+@[expose] public def circuit (n addr : Nat) : FormalCircuit (F p) (Ports n) (fields n) where
+  main := main addr
+  Assumptions input := input.1.Normalized ∧ DenseBank.BankBytes input.2.1 ∧ input.2.2.Normalized
+  Spec input out := out = if Addition32.decode input.1 = 0 then input.2.1
+    else DenseBank.write input.2.1 addr input.2.2
+  soundness := by
+    unfold main
+    circuit_proof_start [Gadgets.IsZero.circuit, Gadgets.Conditional.circuit]
+    have guard : eval env input_var.1 = input.1 := congrArg Prod.fst h_input
+    have bank : input_var.2.1.map (Expression.eval env) = input.2.1 :=
+      congrArg (fun x => x.2.1) h_input
+    have word := (eval_word env input_var.2.2).trans (congrArg (fun x => x.2.2) h_input)
+    obtain ⟨test, choose⟩ := h_holds
+    have z := test trivial
+    change _ = (if eval env input_var.1 = (0 : U32 (F p)) then 1 else 0) at z
+    rw [guard] at z
+    have selected := choose (bit_of_test (input.1 = 0) z)
+    simp only [z, DenseBank.map_write, bank, word] at selected
+    have zeros := zero_iff input.1 h_assumptions.1
+    by_cases h : input.1 = 0
+    · rw [ite_eq_left (zeros.mpr h)]
+      simpa only [h, ite_true] using selected
+    · have hn : Addition32.decode input.1 ≠ 0 := fun eq => h (zeros.mp eq)
+      simpa [h, hn] using selected
+  completeness := by
+    unfold main
+    circuit_proof_start [Gadgets.IsZero.circuit, Gadgets.Conditional.circuit]
+    have z := h_env.1 trivial
+    change _ = (if eval env.toEnvironment input_var.1 = (0 : U32 (F p)) then 1 else 0) at z
+    exact ⟨trivial, bit_of_test _ z⟩
+
+/-- A guarded store preserves normalization and produces exactly
+unchanged memory or the corresponding SMIR write. -/
+public theorem memory_of_spec {n addr : Nat} (input : Ports n (F p)) (out : Vector (F p) n)
+    (valid : (circuit n addr).Assumptions input) (spec : (circuit n addr).Spec input out) :
+    DenseBank.BankBytes out ∧ DenseBank.decode out =
+      if Addition32.decode input.1 = 0 then DenseBank.decode input.2.1
+      else Smir.writeU32Le (DenseBank.decode input.2.1) addr (Addition32.decode input.2.2) := by
+  change out = (if Addition32.decode input.1 = 0 then _ else _) at spec
+  by_cases h : Addition32.decode input.1 = 0
+  · rw [ite_eq_left h] at spec ⊢
+    subst out
+    exact ⟨valid.2.1, rfl⟩
+  · rw [ite_eq_right h] at spec ⊢
+    subst out
+    exact ⟨DenseBank.write_normalized _ _ _ valid.2.1 valid.2.2,
+      DenseBank.decode_write _ _ _ valid.2.2⟩
+
+omit [Fact p.Prime] [Fact (p > 512)] in
+/-- The nonzero arm stores argument 1; the zero arm returns without a write. -/
+@[expose] public def program (addr : Nat) : Fmir.Program :=
+  ⟨0, 3, #[⟨[], #[], .branch 0 1 [] 2 []⟩,
+    ⟨[], #[.store addr 2 1], .ret []⟩, ⟨[], #[], .ret []⟩]⟩
+
+private def frame (guard word : UInt32) (mem : ByteArray) : Smir.St :=
+  ⟨#[.i32 guard, .i32 word, .i32 0], mem⟩
+
+private theorem branch_step (addr : Nat) (guard word : UInt32) (mem : ByteArray) :
+    Fmir.step (program addr).arms 0 (frame guard word mem) =
+      .next (if guard = 0 then 2 else 1) (frame guard word mem) := by
+  change (match Smir.runInstrsFrom (frame guard word mem) #[] 0 with
+    | .error reason => Fmir.Step.trap reason
+    | .ok st => match st.env[0]? with
+      | some (Smir.Value.i32 c) => if c != 0 then Fmir.jump (program addr).arms 1 [] st
+          else Fmir.jump (program addr).arms 2 [] st
+      | _ => Fmir.Step.trap .unreachable) = _
+  rw [Theorems.Cfg.runInstrsFrom_zero]
+  change (if guard != 0 then Fmir.Step.next 1 _ else Fmir.Step.next 2 _) = _
+  by_cases h : guard = 0
+  · simp [h]
+  · simp [bne_iff_ne.mpr h, h]
+
+private theorem store_step (addr : Nat) (guard word : UInt32) (mem : ByteArray) :
+    Fmir.step (program addr).arms 1 (frame guard word mem) =
+      if addr + 4 ≤ mem.size then .ret [] (Smir.writeU32Le mem addr word) else .trap .outOfBounds := by
+  change (match Smir.runInstrsFrom (frame guard word mem) #[.store addr 2 1] 0 with
+    | .error reason => Fmir.Step.trap reason
+    | .ok st => Fmir.Step.ret [] st.mem) = _
+  rw [Theorems.Cfg.runInstrsFrom_zero]
+  have store : Smir.stepInstr (frame guard word mem) (.store addr 2 1) =
+      if addr + 4 ≤ mem.size then Except.ok (frame guard word (Smir.writeU32Le mem addr word))
+      else Except.error Smir.Trap.outOfBounds := by
+    change (if 0 + addr + 4 ≤ mem.size then
+      Except.ok (frame guard word (Smir.writeU32Le mem (0 + addr) word))
+      else Except.error Smir.Trap.outOfBounds) = _
+    simp only [Nat.zero_add]
+  change (match Theorems.StraightLine.execFrom (frame guard word mem) [.store addr 2 1] with
+    | .error reason => Fmir.Step.trap reason
+    | .ok st => Fmir.Step.ret [] st.mem) = _
+  by_cases h : addr + 4 ≤ mem.size
+  · simp only [Theorems.StraightLine.execFrom, store, h, ite_true]
+    rfl
+  · simp only [Theorems.StraightLine.execFrom, store, h, ite_false]
+
+private theorem skip_step (addr : Nat) (guard word : UInt32) (mem : ByteArray) :
+    Fmir.step (program addr).arms 2 (frame guard word mem) = .ret [] mem := by
+  change (match Smir.runInstrsFrom (frame guard word mem) #[] 0 with
+    | .error reason => Fmir.Step.trap reason
+    | .ok st => Fmir.Step.ret [] st.mem) = _
+  rw [Theorems.Cfg.runInstrsFrom_zero]
+  rfl
+
+/-- An invalid address can trap only when the store arm is selected. -/
+public theorem exec (addr : Nat) (guard word : UInt32) (mem : ByteArray) :
+    Fmir.exec (program addr) 2 [.i32 guard, .i32 word] mem =
+      if guard = 0 then .ret [] mem
+      else if addr + 4 ≤ mem.size then .ret [] (Smir.writeU32Le mem addr word)
+      else .trap .outOfBounds := by
+  change Fmir.run (program addr).arms 2 0 (frame guard word mem) = _
+  rw [Fmir.run, branch_step]
+  by_cases h : guard = 0
+  · simp only [h, ite_true]
+    rw [Fmir.run, skip_step]
+  · simp only [h, ite_false]
+    rw [Fmir.run, store_step]
+    by_cases fits : addr + 4 ≤ mem.size <;> simp only [fits, ite_true, ite_false]
+
+/-- At a checked address, the circuit exposes exactly the selected arm's
+final bank. The range proof is static, not a witness assertion. -/
+public theorem exec_of_spec {n addr : Nat} (fits : addr + 4 ≤ n)
+    (input : Ports n (F p)) (out : Vector (F p) n)
+    (valid : (circuit n addr).Assumptions input) (spec : (circuit n addr).Spec input out) :
+    Fmir.exec (program addr) 2 [.i32 (Addition32.decode input.1), .i32 (Addition32.decode input.2.2)]
+      (DenseBank.decode input.2.1) = .ret [] (DenseBank.decode out) := by
+  have mem := (memory_of_spec input out valid spec).2
+  rw [exec, DenseBank.size_decode, ite_eq_left fits, mem]
+  split <;> rfl
+
+end Revold.CleanLowering.GuardedStore

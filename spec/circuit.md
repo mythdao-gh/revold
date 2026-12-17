@@ -38,6 +38,12 @@ a two-arm example: the nonzero arm returns a constant, the zero arm traps
 with divide-by-zero, and extra ticks preserve either result. The entry tag
 is fixed by the circuit, not supplied by the prover.
 
+`GuardedStore.circuit` selects the updated bank only when the normalized
+i32 guard is nonzero. At a checked static address, `exec_of_spec` proves
+that the selected bank is the exact FMIR result. The FMIR example also
+shows that an out-of-bounds store traps only in the selected arm. The
+circuit theorem covers in-bounds stores, not the trap case.
+
 `CleanLowering.BankChannel` preallocates byte messages for the initial
 bank and its post-store snapshot. Messages are keyed by version and byte
 address. Clean multiset balance holds exactly for the two matching bank
