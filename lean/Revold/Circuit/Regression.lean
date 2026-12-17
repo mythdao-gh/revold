@@ -286,15 +286,19 @@ private def prefixResult : Option (Nat × Nat × Array UInt8 × UInt8) := do
 -- This range fits in source memory but is too wide for the small field.
 #guard (PrefixBank.compile (p := p1009) [] (storeSource 65531) 0).isNone
 
-private def guardedBank (guard : UInt32) : Array UInt8 :=
-  let c := GuardedStore.circuit (p := p1009) 6 1
+private def guardedBank (guard : UInt32) : Option (Array UInt8) := do
+  let c ← GuardedStore.lower (p := p1009) 6 (GuardedStore.program 1)
   let input := (ProvableType.const (M := U32) (U32.fromUInt32 guard), channelBank, channelWord)
   let hint := ProverHint.empty (F p1009)
   let env := ProverEnvironment.fromArray ((c.main input).witgen hint) (fun _ _ => #[]) hint
-  (DenseBank.decode (eval env.toEnvironment (c.output input 0))).data
+  return (DenseBank.decode (eval env.toEnvironment (c.output input 0))).data
 
-#guard guardedBank 0 == #[9, 8, 7, 6, 5, 4]
-#guard guardedBank 256 == #[9, 0x78, 0x56, 0x34, 0x12, 4]
+#guard guardedBank 0 == some #[9, 8, 7, 6, 5, 4]
+#guard guardedBank 256 == some #[9, 0x78, 0x56, 0x34, 0x12, 4]
+#guard (GuardedStore.lower (p := p1009) 6 (GuardedStore.program 3)).isNone
+#guard (GuardedStore.lower (p := p1009) 6
+  { GuardedStore.program 1 with
+    arms := (GuardedStore.program 1).arms.set! 2 ⟨[], #[.store 1 2 1], .ret []⟩ }).isNone
 
 -- An invalid static address traps only when the store arm runs.
 #guard match Fmir.exec (GuardedStore.program 3) 2 [.i32 0, .i32 17] ⟨#[9, 8, 7, 6, 5, 4]⟩ with

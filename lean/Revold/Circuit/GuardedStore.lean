@@ -169,4 +169,62 @@ public theorem exec_of_spec {n addr : Nat} (fits : addr + 4 ≤ n)
   rw [exec, DenseBank.size_decode, ite_eq_left fits, mem]
   split <;> rfl
 
+/-- Recognize the complete store diamond, including the operand slots and
+empty return of both arms. -/
+@[expose] public def offsetOf (candidate : Fmir.Program) : Option Nat :=
+  match candidate.entry, candidate.nVals, candidate.arms.toList with
+  | 0, 3, [⟨[], test, .branch 0 1 [] 2 []⟩, ⟨[], yes, .ret []⟩, ⟨[], no, .ret []⟩] =>
+    match test.toList, yes.toList, no.toList with
+    | [], [.store addr 2 1], [] => some addr
+    | _, _, _ => none
+  | _, _, _ => none
+
+public theorem offsetOf_eq {candidate : Fmir.Program} {addr : Nat}
+    (found : offsetOf candidate = some addr) : candidate = program addr := by
+  cases candidate with
+  | mk entry slots arms =>
+    unfold offsetOf at found
+    split at found
+    · rename_i test yes no he hs ha
+      split at found
+      · rename_i off ht hy hn
+        cases found
+        have harms := congrArg List.toArray ha
+        have htest := congrArg List.toArray ht
+        have hyes := congrArg List.toArray hy
+        have hno := congrArg List.toArray hn
+        simp at harms htest hyes hno
+        change entry = 0 at he
+        change slots = 3 at hs
+        rw [he, hs, harms, htest, hyes, hno]
+        rfl
+      · contradiction
+    · contradiction
+
+/-- Reject shapes or capacities that the in-bounds store circuit does not
+implement. In particular, an invalid active address cannot silently write
+only the in-bounds bytes. -/
+@[expose] public def lower (n : Nat) (candidate : Fmir.Program) :
+    Option (FormalCircuit (F p) (Ports n) (fields n)) := do
+  let addr ← offsetOf candidate
+  if addr + 4 ≤ n then some (circuit n addr) else none
+
+public theorem lower_exec {n : Nat} {candidate : Fmir.Program}
+    {c : FormalCircuit (F p) (Ports n) (fields n)}
+    (lowered : lower n candidate = some c) (input : Ports n (F p)) (out : Vector (F p) n)
+    (valid : c.Assumptions input) (spec : c.Spec input out) :
+    DenseBank.BankBytes out ∧
+      Fmir.exec candidate 2 [.i32 (Addition32.decode input.1), .i32 (Addition32.decode input.2.2)]
+        (DenseBank.decode input.2.1) = .ret [] (DenseBank.decode out) := by
+  unfold lower at lowered
+  cases found : offsetOf candidate with
+  | none => simp [found] at lowered
+  | some addr =>
+    by_cases fits : addr + 4 ≤ n
+    · simp [found, fits] at lowered
+      subst c
+      rw [offsetOf_eq found]
+      exact ⟨(memory_of_spec input out valid spec).1, exec_of_spec fits input out valid spec⟩
+    · simp [found, fits] at lowered
+
 end Revold.CleanLowering.GuardedStore
