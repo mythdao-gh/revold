@@ -1,5 +1,6 @@
 import Revold.Circuit.ClosedAddition32
 import Revold.Circuit.Branch32
+import Revold.Circuit.WordStorage
 
 set_option autoImplicit false
 
@@ -57,5 +58,18 @@ example : (Branch32.select (p := p1009) 17 9).Spec (U32.fromUInt32 256) (U32.fro
   change U32.fromUInt32 (p := p1009) 17 = U32.fromUInt32
     (if Addition32.decode (U32.fromUInt32 (p := p1009) 256) = 0 then 9 else 17)
   rw [Addition32.decode_encode, ite_eq_right (by decide : (256 : UInt32) ≠ 0)]
+
+#guard (WordStorage.lower (p := p1009) WordStorage.program 4).isSome
+#guard (WordStorage.lower (p := p1009) WordStorage.program 3).isNone
+#guard (WordStorage.lower (p := p1009) WordStorage.program 8).isNone
+
+-- The read sees the stored word, not the initial nonzero bytes.
+#guard match Fmir.exec WordStorage.program 1 [.i32 0x12345678] ⟨#[9, 8, 7, 6]⟩ with
+  | .ret [.i32 0x12345678] mem => mem.data == #[0x78, 0x56, 0x34, 0x12]
+  | _ => false
+
+#guard match Fmir.exec WordStorage.program 1 [.i32 0x12345678] ⟨#[9, 8, 7]⟩ with
+  | .trap .outOfBounds => true
+  | _ => false
 
 end Revold.CleanLowering.Regression

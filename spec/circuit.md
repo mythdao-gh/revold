@@ -20,5 +20,10 @@ input with two constant-return arms. One constrained zero test over all four
 limbs selects the output word. The returned circuit is sound and complete
 for this FMIR shape and leaves memory unchanged.
 
+`CleanLowering.WordStorage.lower` checks a four-byte capacity and an
+exact one-arm program that overwrites the bank and loads it back. The
+circuit uses direct wires for both the read and the final bank. Initial
+contents do not affect the result, and the wire order is little-endian.
+
 General guarded transitions, parameter reads in the Wasm frontend, and
-memory constraints remain open.
+channel-backed memory remain open.

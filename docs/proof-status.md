@@ -39,6 +39,7 @@ this table honest — a row is `proven` only when its theorem exists and compile
 | FMIR passes (guard/state simplification) | L2 | per-pass preservation | not started |
 | FMIR→Clean wrapping i32 addition | L2↔L3 | `CleanLowering.Addition32.lower_spec` | **proven** for the exact one-arm addition program; guarded control and storage lowering remain open |
 | FMIR→Clean constant-return branch | L2↔L3 | `CleanLowering.Branch32.lower_spec` | **proven** for a normalized i32 selector and two constant arms; arbitrary arm effects remain open |
+| FMIR→Clean single-word bank | L2↔L3 | `CleanLowering.WordStorage.lower_spec` | **proven** for an exact four-byte overwrite and readback; general memory channels remain open |
 | Wasm→Clean closed i32 addition | L0↔L3 | `ClosedAddition32.compile_spec` | **proven** for a checked two-constant addition lowered through the actual frontend |
 | Rust arithmetic ≡ Lean arithmetic (Hax) | L1 | `hax/Arithmetic.lean` | **proven** for wrapping add/sub/mul at both widths; full evaluator and decoder equivalence open |
 | Witness generator satisfies Completeness | L3 | hax-extracted generator | not started |
