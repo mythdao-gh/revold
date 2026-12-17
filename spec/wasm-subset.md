@@ -41,9 +41,19 @@ point and SIMD**. Everything else is in scope, including:
 `Wasm.evalSeq` resolves `call_indirect` in `ModuleInst.tables` and checks the
 callee signature against the expected type. A missing table entry and a
 signature mismatch produce distinct traps. Calls bind arguments in fresh
-callee locals and preserve memory changes on return. The runtime model does
-not yet include full module instantiation, declared non-parameter locals, or
-WebAssembly validation. SMIR lowering still refuses calls.
+callee locals and preserve memory changes on return. SMIR lowering still
+refuses calls.
+
+### Initial store for the current AST
+
+`Module.instantiate` constructs the store from declared functions, types,
+and global values. It allocates null function-table slots and zero-filled
+linear memory. Active element and data segments overwrite slots and bytes
+in section order. The AST stores evaluated 32-bit offsets. Invalid limits
+or indices, out-of-bounds segments, and passive segments return `none`.
+
+This does not evaluate constant expressions, run a start function, or
+validate function bodies. Declared non-parameter locals remain unimplemented.
 
 ## Non-goals at this layer
 

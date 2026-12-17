@@ -1,5 +1,5 @@
 /-
-Revold L0: modules — the static, validated artifact.
+Revold L0: the static module AST, before validation.
 
 A module is self-contained in v1: no imports/exports, matching
 spec/wasm-subset.md. Runtime instances (`ModuleInst`) live in State.lean;
@@ -32,6 +32,22 @@ public structure TableType where
   elemType : ValType  -- `funcref` in v1; typechecked at validation
 deriving DecidableEq, Repr, Inhabited
 
+/-- A data segment copied into linear memory during instantiation. -/
+public structure DataSegment where
+  offset : UInt32
+  bytes : Array UInt8
+  active : Bool := true
+deriving DecidableEq, Repr, Inhabited
+
+/-- An element segment copied into a function-reference table during
+instantiation. `tableIdx` selects the destination table. -/
+public structure ElemSegment where
+  tableIdx : Nat
+  offset : UInt32
+  funcs : Array Nat
+  active : Bool := true
+deriving DecidableEq, Repr, Inhabited
+
 /-- A static function: type index plus structured body. -/
 public structure Func where
   typeIdx : Nat
@@ -49,11 +65,11 @@ memory. -/
 public structure Module where
   types : Array FuncType
   funcs : Array Func
-  /-- table element segments: function indices, parallel to `tables` -/
   tables : Array TableType
-  elems : Array (Array Nat)
+  elems : Array ElemSegment
   memory : Limits
   globals : Array Global
+  data : Array DataSegment := #[]
 deriving Repr
 
 end Revold.Wasm

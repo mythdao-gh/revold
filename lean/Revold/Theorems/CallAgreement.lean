@@ -115,6 +115,23 @@ public theorem resolveIndirect_agrees (mi : Wasm.ModuleInst) (funcs : Array Smir
           simp only [same, ne, ite_false]
           exact .trap .indirectCallTypeMismatch
 
+/-- A snapshot from the same module as the compiled functions preserves
+indirect dispatch, without assuming independently populated runtime tables. -/
+public theorem transModule_resolveIndirect (bounds : List Nat) (m : Wasm.Module)
+    (out : Smir.Module) (mi : Wasm.ModuleInst) (tables : Array (Array (Option Nat)))
+    (typeIdx tableIdx slot : Nat) (ft : Wasm.FuncType) (table : Array (Option Nat))
+    (translated : transModule bounds m = some out) (instantiated : m.instantiate = some mi)
+    (snapshot : m.tableSnapshot = some tables) (expected : m.types[typeIdx]? = some ft)
+    (selected : tables[tableIdx]? = some table) :
+    DispatchMatches mi out.funcs (mi.resolveIndirect typeIdx tableIdx slot)
+      (Smir.resolveIndirect out.funcs (transFuncTy ft) table slot) := by
+  obtain ⟨funcs, types, runtime, _⟩ := Wasm.Module.instantiate_indices instantiated
+  have same : mi.tables = tables := Option.some.inj (runtime.symm.trans snapshot)
+  apply resolveIndirect_agrees mi out.funcs
+    (transModule_functionIndices bounds m out mi translated funcs types) typeIdx tableIdx slot ft table
+  · rw [types]; exact expected
+  · rw [same]; exact selected
+
 private theorem mapM_lookup (env : Array Smir.Value) (ids : List Smir.ValId)
     (vs : List Wasm.Value) (stack : StackAt env ids vs) :
     ids.mapM (fun id => env[id]?) = some (vs.map toSmirVal) := by

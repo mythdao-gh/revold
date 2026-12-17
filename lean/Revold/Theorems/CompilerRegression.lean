@@ -126,6 +126,37 @@ private def callModule : Wasm.ModuleInst :=
   | .trap .undefinedElem => true
   | _ => false
 
+private def initialModule : Wasm.Module :=
+  { types := #[⟨[], [.i32]⟩]
+    funcs := #[⟨0, #[.i32Const 17]⟩, ⟨0, #[.i32Const 9]⟩]
+    tables := #[⟨⟨3, some 3⟩, .funcref⟩]
+    elems := #[⟨0, 0, #[0, 0], true⟩, ⟨0, 1, #[1], true⟩]
+    memory := ⟨1, some 1⟩
+    data := #[⟨3, #[42, 43], true⟩, ⟨4, #[99], true⟩]
+    globals := #[⟨.i32 23, false⟩] }
+
+-- Later active segments overwrite earlier writes without changing other slots.
+#guard match initialModule.instantiate with
+  | none => false
+  | some mi =>
+    mi.tables == #[#[some 0, some 1, none]] &&
+      mi.initialMemory.size == 65536 && (mi.initialMemory.data.extract 2 6 == #[0, 42, 99, 0]) &&
+      mi.globals == #[.i32 23]
+
+#guard match initialModule.instantiate with
+  | none => false
+  | some mi =>
+    match Wasm.evalSeq 8 [.i32Const 1, .callIndirect 0 0] mi ⟨#[], [], mi.initialMemory⟩ with
+    | .ok ws => ws.stack == [.i32 9]
+    | _ => false
+
+#guard ({ initialModule with elems := #[⟨0, 3, #[0], true⟩] }).instantiate.isNone
+#guard ({ initialModule with elems := #[⟨0, 1, #[2], true⟩] }).instantiate.isNone
+#guard ({ initialModule with elems := #[⟨1, 0, #[], true⟩] }).instantiate.isNone
+#guard ({ initialModule with data := #[⟨65536, #[42], true⟩] }).instantiate.isNone
+#guard ({ initialModule with data := #[⟨0, #[], false⟩] }).instantiate.isNone
+#guard ({ initialModule with funcs := #[⟨1, #[]⟩] }).instantiate.isNone
+
 private def storeCallee : Wasm.ModuleInst :=
   { funcs := #[⟨0, #[.i32Const 0, .i32Const 9, .i32Store 0, .return_]⟩]
     globals := #[]
