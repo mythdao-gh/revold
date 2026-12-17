@@ -37,6 +37,9 @@ It scans the dense bank using full-width limb comparisons. The circuit
 returns an exact loaded word when all four bytes fit, or an out-of-bounds
 flag and zero word otherwise. The effective address does not wrap.
 `lower_exec` relates both outcomes to FMIR, with memory unchanged.
+`DynamicStore.lower` uses the same address checks to select a four-byte
+update. On failure it reports the exact FMIR trap and leaves the bank
+wires unchanged, even when the first bytes of the word would fit.
 
 `CleanLowering.Clock.unroll` composes a verified tick into a finite Clean
 circuit with a proof of the FMIR trace. `GuardedBranch.scheduled` implements
@@ -98,5 +101,5 @@ them. The caller still supplies the circuit’s witness dependency proof.
 This does not supply a general tick emitter or a Rust witness proof.
 
 General guarded arm effects, parameter reads in the Wasm frontend,
-runtime-address stores, page tables, and wiring storage into the compiled
-clock remain open.
+channel-backed runtime accesses, page tables, and wiring storage into
+the compiled clock remain open.

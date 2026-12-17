@@ -4,6 +4,7 @@ import Revold.Circuit.PrefixBank
 import Revold.Circuit.GuardedBranch
 import Revold.Circuit.GuardedStore
 import Revold.Circuit.DynamicLoad
+import Revold.Circuit.DynamicStore
 import Clean.Circuit.WitnessGeneration
 
 set_option autoImplicit false
@@ -368,5 +369,23 @@ private def loadedWord (n : Nat) (bank : Vector (F p1009) n) (base : UInt32) (of
 #guard (DynamicLoad.lower (p := p1009) (2^32) (DynamicLoad.program 0)).isNone
 #guard (DynamicLoad.lower (p := p1009) 6
   ⟨0, 2, #[⟨[], #[.load 0 0 1], .ret [0]⟩]⟩).isNone
+
+private def storedBank (base : UInt32) (offset : Nat) : Option (Bool × Array UInt8) := do
+  let c ← DynamicStore.lower (p := p1009) 6 (DynamicStore.program offset)
+  let input : DynamicStore.Ports 6 (F p1009) :=
+    (U32.fromUInt32 base, #v[9, 8, 7, 6, 5, 4], U32.fromUInt32 0x12345678)
+  let env := CompiledClock.witgenInput c (ProverHint.empty (F p1009)) input
+  let vars : Var (DynamicStore.Ports 6) (F p1009) := varFromOffset (DynamicStore.Ports 6) 0
+  let out := eval env.toEnvironment (c.output vars (size (DynamicStore.Ports 6)))
+  return (out.1 == 1, (DenseBank.decode out.2).data)
+
+#guard storedBank 1 0 == some (true, #[9, 0x78, 0x56, 0x34, 0x12, 4])
+#guard storedBank 1 1 == some (true, #[9, 8, 0x78, 0x56, 0x34, 0x12])
+-- The last three bytes must not change on an out-of-bounds store.
+#guard storedBank 3 0 == some (false, #[9, 8, 7, 6, 5, 4])
+#guard storedBank 1009 0 == some (false, #[9, 8, 7, 6, 5, 4])
+#guard storedBank 0xffffffff 1 == some (false, #[9, 8, 7, 6, 5, 4])
+#guard (DynamicStore.lower (p := p1009) 6
+  ⟨0, 2, #[⟨[], #[.store 0 1 0], .ret []⟩]⟩).isNone
 
 end Revold.CleanLowering.Regression

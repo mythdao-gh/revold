@@ -42,14 +42,16 @@ entry is a sentinel so that even an empty bank uses a nonempty scan. -/
     intro i
     trivial
 
-/-- Sum the contributions from in-bounds candidates only. With a normalized
-address exactly one candidate contributes on success, and none on a trap. -/
-@[expose] public def collect {α : Type} [Zero α] [Add α] [Mul α] {n : Nat}
+/-- Sum weighted values only for candidates whose entire word fits. -/
+@[expose] public def maskedSum {α : Type} [Zero α] [Add α] [Mul α] {n : Nat}
+    (offset : Nat) (bits : Vector α (n + 1)) (f : (i : Fin (n + 1)) → i.val + offset + 4 ≤ n → α) : α :=
+  (List.ofFn fun i : Fin (n + 1) =>
+    if fits : i.val + offset + 4 ≤ n then (bits[i.val]'i.isLt) * f i fits else 0).sum
+
+@[expose] public def collect {α : Type} [Zero α] [One α] [Add α] [Mul α] {n : Nat}
     (offset : Nat) (bank : Vector α n) (bits : Vector α (n + 1)) : α × U32 α :=
-  let weight (i : Fin (n + 1)) := if i.val + offset + 4 ≤ n then bits[i.val]'i.isLt else 0
-  let limb (f : U32 α → α) := (List.ofFn fun i : Fin (n + 1) =>
-    if fits : i.val + offset + 4 ≤ n then (bits[i.val]'i.isLt) * f (DenseBank.read bank (i.val + offset) fits) else 0).sum
-  ((List.ofFn weight).sum, ⟨limb U32.x0, limb U32.x1, limb U32.x2, limb U32.x3⟩)
+  let limb (f : U32 α → α) := maskedSum offset bits fun i fits => f (DenseBank.read bank (i.val + offset) fits)
+  (maskedSum offset bits (fun _ _ => 1), ⟨limb U32.x0, limb U32.x1, limb U32.x2, limb U32.x3⟩)
 
 omit [Fact (p > 512)] in
 private theorem eval_sum (env : Environment (F p)) (xs : List (Expression (F p))) :
@@ -59,26 +61,32 @@ private theorem eval_sum (env : Environment (F p)) (xs : List (Expression (F p))
   | cons x xs ih => simp only [List.sum_cons, List.map_cons, circuit_norm, ih]
 
 omit [Fact (p > 512)] in
+public theorem eval_maskedSum {n : Nat} (env : Environment (F p)) (offset : Nat)
+    (bits : Vector (Expression (F p)) (n + 1)) (f : (i : Fin (n + 1)) → i.val + offset + 4 ≤ n → Expression (F p)) :
+    Expression.eval env (maskedSum offset bits f) =
+      maskedSum offset (bits.map (Expression.eval env)) (fun i fits => Expression.eval env (f i fits)) := by
+  simp only [maskedSum, eval_sum, List.map_ofFn, Function.comp_def]
+  apply congrArg List.sum
+  apply congrArg List.ofFn
+  funext i
+  by_cases fits : i.val + offset + 4 ≤ n <;> simp [fits, circuit_norm]
+
+omit [Fact (p > 512)] in
 private theorem eval_collect {n : Nat} (env : Environment (F p)) (offset : Nat)
     (bank : Vector (Expression (F p)) n) (bits : Vector (Expression (F p)) (n + 1)) :
     eval env (collect offset bank bits : Var Result (F p)) =
       collect offset (bank.map (Expression.eval env)) (bits.map (Expression.eval env)) := by
-  simp only [collect, circuit_norm, U32.eval_of_literal, eval_sum, List.map_ofFn, Function.comp_def]
-  congr 2
-  all_goals
-    first | (apply congrArg List.sum; apply congrArg (List.ofFn (n := n + 1))) | apply congrArg (List.ofFn (n := n + 1))
-    funext i
-    by_cases hi : i.val + offset + 4 ≤ n <;> simp [hi, DenseBank.read, circuit_norm]
+  simp only [collect, circuit_norm, U32.eval_of_literal, eval_maskedSum, DenseBank.read, Vector.getElem_map]
 
-/-- Up to the largest representable i32 address, the masks select one
-natural index. The static offset is added without wrapping. -/
-private theorem collect_spec {n offset : Nat} (range : n < 2^32)
-    (addr : U32 (F p)) (bank : Vector (F p) n) (bits : Vector (F p) (n + 1))
-    (normalized : addr.Normalized) (h : MaskSpec n addr bits) :
-    collect offset bank bits =
+/-- The mask selects one natural index; the offset is added without wrapping. -/
+public theorem maskedSum_spec {n offset : Nat} (range : n < 2^32)
+    (addr : U32 (F p)) (bits : Vector (F p) (n + 1))
+    (normalized : addr.Normalized) (h : MaskSpec n addr bits)
+    (f : (i : Fin (n + 1)) → i.val + offset + 4 ≤ n → F p) :
+    maskedSum offset bits f =
       if fits : (Addition32.decode addr).toNat + offset + 4 ≤ n then
-        (1, DenseBank.read bank ((Addition32.decode addr).toNat + offset) fits)
-      else (0, 0) := by
+        f ⟨(Addition32.decode addr).toNat, Nat.lt_succ_of_le (Nat.le_trans (Nat.le_trans (Nat.le_add_right _ offset) (Nat.le_add_right _ 4)) fits)⟩ fits
+      else 0 := by
   let a := (Addition32.decode addr).toNat
   have match_index (i : Fin (n + 1)) : addr = U32.fromUInt32 (UInt32.ofNat i.val) ↔ i.val = a := by
     have small : i.val < UInt32.size := Nat.lt_of_le_of_lt (Nat.le_of_lt_succ i.isLt) range
@@ -98,45 +106,41 @@ private theorem collect_spec {n offset : Nat} (range : n < 2^32)
     · exact (hmask.trans (ite_eq_left ((match_index i).mpr eq))).trans (ite_eq_left eq).symm
     · have ne : addr ≠ U32.fromUInt32 (UInt32.ofNat i.val) := fun same => eq ((match_index i).mp same)
       exact (hmask.trans (ite_eq_right ne)).trans (ite_eq_right eq).symm
-  change collect offset bank bits = if fits : a + offset + 4 ≤ n then
-    (1, DenseBank.read bank (a + offset) fits) else (0, 0)
+  unfold maskedSum
+  rw [List.sum_ofFn]
   by_cases fits : a + offset + 4 ≤ n
-  · let j : Fin (n + 1) := ⟨a, by omega⟩
-    have sumAt (f : Fin (n + 1) → F p) (zero : ∀ i, i ≠ j → f i = 0) :
-        (List.ofFn f).sum = f j := by
-      rw [List.sum_ofFn]
-      exact Finset.sum_eq_single j (fun i _ hi => zero i hi) (by simp)
-    have off (i : Fin (n + 1)) (hi : i ≠ j) : bits[i.val]'i.isLt = 0 :=
-      (bit i).trans (ite_eq_right (fun eq => hi (Fin.ext eq)))
-    have on : bits[j.val]'j.isLt = 1 := (bit j).trans (ite_eq_left (show j.val = a from rfl))
-    have row : j.val + offset + 4 ≤ n := fits
-    have count : (List.ofFn fun i : Fin (n + 1) => if i.val + offset + 4 ≤ n then bits[i.val]'i.isLt else 0).sum = 1 := by
-      rw [sumAt _ (fun i hi => by rw [off i hi]; split <;> rfl), ite_eq_left row, on]
-    have word (f : U32 (F p) → F p) : (List.ofFn fun i : Fin (n + 1) =>
-        if ok : i.val + offset + 4 ≤ n then (bits[i.val]'i.isLt) * f (DenseBank.read bank (i.val + offset) ok) else 0).sum =
-          f (DenseBank.read bank (a + offset) fits) := by
-      rw [sumAt _ (fun i hi => by rw [off i hi]; split <;> simp), dite_eq_left row, on, one_mul]
-    simp only [collect, dite_eq_left fits, count, word]
-  · have off (i : Fin (n + 1)) (ok : i.val + offset + 4 ≤ n) : bits[i.val]'i.isLt = 0 := by
-      have ne : i.val ≠ a := fun eq => fits (eq ▸ ok)
-      exact (bit i).trans (ite_eq_right ne)
-    have zero (f : Fin (n + 1) → F p) (hzero : ∀ i, f i = 0) : (List.ofFn f).sum = 0 := by
-      rw [List.sum_ofFn]
-      exact Finset.sum_eq_zero (fun i _ => hzero i)
-    have count : (List.ofFn fun i : Fin (n + 1) => if i.val + offset + 4 ≤ n then bits[i.val]'i.isLt else 0).sum = 0 := by
-      apply zero
-      intro i
+  · have bound : a < n + 1 := by omega
+    let j : Fin (n + 1) := ⟨a, bound⟩
+    change _ = (if ok : a + offset + 4 ≤ n then f j ok else 0)
+    rw [dite_eq_left fits, Finset.sum_eq_single j]
+    · have on : bits[j.val]'j.isLt = 1 := (bit j).trans (ite_eq_left (show j.val = a from rfl))
+      have row : j.val + offset + 4 ≤ n := fits
+      rw [dite_eq_left row, on, one_mul]
+    · intro i _ hi
+      have off := (bit i).trans (ite_eq_right (fun eq => hi (Fin.ext eq)))
       split
-      · exact off i (by assumption)
+      · rw [off, zero_mul]
       · rfl
-    have word (f : U32 (F p) → F p) : (List.ofFn fun i : Fin (n + 1) =>
-        if ok : i.val + offset + 4 ≤ n then (bits[i.val]'i.isLt) * f (DenseBank.read bank (i.val + offset) ok) else 0).sum = 0 := by
-      apply zero
-      intro i
-      split
-      · rw [off i (by assumption), zero_mul]
-      · rfl
-    simp only [collect, dite_eq_right fits, count, word]
+    · simp
+  · rw [dite_eq_right fits]
+    apply Finset.sum_eq_zero
+    intro i _
+    split
+    · rename_i inside
+      have ne : i.val ≠ a := fun eq => fits (eq ▸ inside)
+      rw [(bit i).trans (ite_eq_right ne), zero_mul]
+    · rfl
+
+private theorem collect_spec {n offset : Nat} (range : n < 2^32)
+    (addr : U32 (F p)) (bank : Vector (F p) n) (bits : Vector (F p) (n + 1))
+    (normalized : addr.Normalized) (h : MaskSpec n addr bits) :
+    collect offset bank bits =
+      if fits : (Addition32.decode addr).toNat + offset + 4 ≤ n then
+        (1, DenseBank.read bank ((Addition32.decode addr).toNat + offset) fits)
+      else (0, 0) := by
+  by_cases fits : (Addition32.decode addr).toNat + offset + 4 ≤ n
+  · simp only [collect, maskedSum_spec range addr bits normalized h, dite_eq_left fits]
+  · simp only [collect, maskedSum_spec range addr bits normalized h, dite_eq_right fits]
     rfl
 
 /-- A success bit and a word; on failure the word is canonically zero. -/

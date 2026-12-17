@@ -44,8 +44,9 @@ this table honest — a row is `proven` only when its theorem exists and compile
 | FMIR→Clean single-word bank | L2↔L3 | `CleanLowering.WordStorage.lower_spec` | **proven** for an exact four-byte overwrite and readback; general memory channels remain open |
 | FMIR→Clean dense bank | L2↔L3 | `DenseBank.lower_exec` | **proven** for in-bounds static store/readback with the entire bank exposed; no memory channel yet |
 | FMIR→Clean runtime i32 load | L2↔L3 | `DynamicLoad.lower_exec` | **proven** for one dense-bank load, including the exact out-of-bounds trap |
+| FMIR→Clean runtime i32 store | L2↔L3 | `DynamicStore.lower_exec` | **proven** for one dense-bank store, including the bounds trap and no partial write |
 | Dense-bank channel balance | L2↔L3 | `BankChannel.timeline_iff`, `timeline_memory`, `timeline_load` | **proven** for finite static store sequences and in-bounds reads from any snapshot |
-| Checked static store sequences | L2↔L3 | `StaticStores.lowerProgram_correct` | **proven** for constant stores with checked capacity; runtime addresses and page tables remain open |
+| Checked static store sequences | L2↔L3 | `StaticStores.lowerProgram_correct` | **proven** for constant stores with checked capacity; channel-backed runtime accesses and page tables remain open |
 | Wasm→Clean closed constant stores | L0↔L3 | `ResolveStores.compile_correct` | **proven** for accepted closed store-only functions, with instantiated memory and balanced channels |
 | Range-sized bank for closed Wasm stores | L0↔L3 | `PrefixBank.compile_correct` | **proven** for static store ranges; preserves the entire untouched suffix |
 | Wasm→Clean closed i32 addition | L0↔L3 | `ClosedAddition32.compile_spec` | **proven** for a checked two-constant addition lowered through the actual frontend |
