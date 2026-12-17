@@ -20,6 +20,7 @@ public import Revold.Wasm.Module
 public import Revold.Smir.Types
 public import Revold.Smir.Exec
 public import Revold.Smir.Run
+public import Revold.Smir.Relocate
 public import Revold.Smir.FromWasm
 public import Revold.Theorems.StraightLine
 public import Revold.Theorems.Memory
@@ -37,6 +38,7 @@ public import Revold.Theorems.AcyclicFuel
 public import Revold.Theorems.ModuleFuel
 public import Revold.Theorems.SmirFuel
 public import Revold.Theorems.CallAgreement
+public import Revold.Theorems.Relocate
 public import Revold.Theorems.Flatten
 public import Revold.Fmir.Indirect
 public import Revold.Theorems.AcyclicPipeline
