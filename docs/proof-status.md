@@ -39,6 +39,7 @@ this table honest — a row is `proven` only when its theorem exists and compile
 | FMIR passes (guard/state simplification) | L2 | per-pass preservation | not started |
 | FMIR→Clean wrapping i32 addition | L2↔L3 | `CleanLowering.Addition32.lower_spec` | **proven** for the exact one-arm addition program; guarded control and storage lowering remain open |
 | FMIR→Clean constant-return branch | L2↔L3 | `CleanLowering.Branch32.lower_spec` | **proven** for a normalized i32 selector and two constant arms; arbitrary arm effects remain open |
+| FMIR→Clean guarded clock | L2→L3 | `Clock.unroll`, `GuardedBranch.scheduled_accepts` | **proven** composition for certified ticks, instantiated for a return-or-trap dispatcher with inert padding; general arm lowering open |
 | FMIR→Clean single-word bank | L2↔L3 | `CleanLowering.WordStorage.lower_spec` | **proven** for an exact four-byte overwrite and readback; general memory channels remain open |
 | FMIR→Clean dense bank | L2↔L3 | `DenseBank.lower_exec` | **proven** for in-bounds static store/readback with the entire bank exposed; no memory channel yet |
 | Wasm→Clean closed i32 addition | L0↔L3 | `ClosedAddition32.compile_spec` | **proven** for a checked two-constant addition lowered through the actual frontend |

@@ -1,6 +1,8 @@
 import Revold.Circuit.ClosedAddition32
 import Revold.Circuit.Branch32
 import Revold.Circuit.DenseBank
+import Revold.Circuit.GuardedBranch
+import Clean.Circuit.WitnessGeneration
 
 set_option autoImplicit false
 
@@ -84,5 +86,27 @@ example : (Branch32.select (p := p1009) 17 9).Spec (U32.fromUInt32 256) (U32.fro
 
 #guard (DenseBank.lower (p := p1009) 8
   ⟨0, 3, #[⟨[], #[.const32 0 1, .store 1 1 0, .load 2 1 2], .ret [2]⟩]⟩).isNone
+
+-- Exercise actual Clean witness generation, including the finished-state ticks.
+private def guardedResult (x : UInt32) (ticks : Nat) : Option Smir.Res :=
+  let mem : ByteArray := ⟨#[9, 7]⟩
+  let c := GuardedBranch.scheduled (p := p1009) 17 mem ticks
+  let input := ProvableType.const (M := U32) (U32.fromUInt32 (p := p1009) x)
+  let hint := ProverHint.empty (F p1009)
+  let env := ProverEnvironment.fromArray ((c.main input).witgen hint) (fun _ _ => #[]) hint
+  let out := eval env.toEnvironment (c.output input 0)
+  (GuardedBranch.decode 17 mem out).map Fmir.Schedule.result
+
+#guard match guardedResult 256 5 with
+  | some (.ret [.i32 17] mem) => mem.data == #[9, 7]
+  | _ => false
+
+#guard match guardedResult 0 5 with
+  | some (.trap .divByZero) => true
+  | _ => false
+
+#guard match guardedResult 256 1 with
+  | some .timeout => true
+  | _ => false
 
 end Revold.CleanLowering.Regression

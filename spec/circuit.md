@@ -30,5 +30,11 @@ any static byte offset with four bytes in bounds, including unaligned
 offsets. It exposes the entire bank at the circuit interface, preserves
 bytes outside the write, and preserves byte normalization.
 
-General guarded transitions, parameter reads in the Wasm frontend, and
+`CleanLowering.Clock.unroll` composes a verified tick into a finite Clean
+circuit with a proof of the FMIR trace. `GuardedBranch.scheduled` implements
+a two-arm example: the nonzero arm returns a constant, the zero arm traps
+with divide-by-zero, and extra ticks preserve either result. The entry tag
+is fixed by the circuit, not supplied by the prover.
+
+General guarded arm effects, parameter reads in the Wasm frontend, and
 channel-backed memory remain open.

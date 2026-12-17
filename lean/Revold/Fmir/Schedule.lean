@@ -94,6 +94,12 @@ public theorem Trace.rows_eq {arms : Array Arm} {st final : Step} {states : List
     rw [List.length_cons, witness, nextEq]
     exact congrArg (next :: ·) ih
 
+/-- A trace from the program entry observes the evaluator at exactly its length,
+even when the final row is still live. -/
+public theorem Trace.exec {p : Program} {args : List Value} {mem : ByteArray}
+    {rows : List Step} {final : Step} (tr : Trace p.arms (start p args mem) rows final) :
+    Fmir.exec p rows.length args mem = result final := tr.observes
+
 /-- Soundness for arbitrary rows. No honest witness-generation hypothesis
 or trusted intermediate state is required. -/
 public theorem accepts_sound {p : Program} {ticks : Nat} {args : List Value} {mem : ByteArray}
