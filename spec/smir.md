@@ -56,7 +56,7 @@ and bitwise/shift ops.
 | `brIf cond target args elseT elseArgs` | conditional branch |
 | `switch scrutinee targets default args` | multi-way branch on value |
 | `call f fnArgs dsts cont contArgs` | direct call; results bound to `dsts`; continue at `cont` |
-| `callIndirect ty fn fnArgs dsts cont contArgs` | indirect call; `fn` holds the function index (table lookup inlined by translation); type check is a validation property |
+| `callIndirect ty table selector fnArgs dsts cont contArgs` | resolve the selector in an immutable table and check the callee signature |
 | `ret vals` | return from function |
 
 ### Structure
@@ -70,11 +70,11 @@ and bitwise/shift ops.
 
 - State: `St = ⟨env : Array Value, mem : ByteArray⟩`. Block parameters are
   bound positionally into `env` at entry; SSA values are never reassigned.
-- Calls: no shared operand stack. The callee runs with its own environment;
-  its `ret` values are bound to the caller's `dsts`; execution continues at
-  `cont` with `contArgs`.
+- Calls: the callee gets a fresh environment sized by `nVals` and the
+  caller's memory. Return binds result values to `dsts` and passes final
+  memory to `cont`. Callee fuel exhaustion propagates as a timeout.
 - Traps: `divByZero`, `intOverflow` (signed `INT_MIN / -1`), `outOfBounds`,
-  `undefinedElem`, `unreachable` — same situations as L0, SMIR's own enum.
+  `undefinedElem`, `indirectCallTypeMismatch`, and `unreachable`.
 - Fuel: evaluation is fuel-bounded (`.timeout` on exhaustion). `Run.lean`
   spends one unit on block entry and one on terminator dispatch; a
   call-free path visiting `N` blocks and ending in a return needs `2*N`
@@ -113,7 +113,7 @@ Together: `Spec_wasm f ⇔ Spec_smir (translate f)` for validated modules.
 `Theorems/CompilerSites.lean` proves `transFunc_complete` for every
 successful `transFunc` translation. A non-timeout SMIR run from matching
 memory and an empty source operand stack has a `Wasm.evalSeq` witness with
-the same return values or exact trap kind. The caller does not supply a
+the same return values and final memory, or the same trap kind. The caller does not supply a
 simulation, a certificate, or a validated loop bound.
 
 The compiler proof derives the block-entry sites and checks bounds,

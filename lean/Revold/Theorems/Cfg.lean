@@ -264,7 +264,7 @@ public theorem execTerm_ret_nil (blocks : Array Block) (funcs : Array Func)
     (vals : List ValId) (st : St) :
     ∀ fuel' : CfgFuel,
       execTerm blocks funcs (fuel'+1) (.ret vals) st
-        = .ret (vals.map (fun v => st.env[v]?.getD (.i32 0))) := by
+        = .ret (vals.map (fun v => st.env[v]?.getD (.i32 0))) st.mem := by
   intro fuel'
   cases fuel' with
   | zero => simp only [execTerm]
@@ -339,7 +339,7 @@ public theorem chain_two :
     execFrom st blkA.body.toList = .ok st1 →
     execFrom st1 blkB.body.toList = .ok st2 →
     execBlock blocks funcs (g+4) a st
-      = .ret (valsB.map (fun v => st2.env[v]?.getD (.i32 0))) := by
+      = .ret (valsB.map (fun v => st2.env[v]?.getD (.i32 0))) st2.mem := by
   intro blocks funcs a b blkA blkB st g st1 st2 valsB
     hA hB htermA htermB hpB hAbody hBbody
   rw [execBlock_unfold blocks funcs a st blkA hA (g+3), hAbody]

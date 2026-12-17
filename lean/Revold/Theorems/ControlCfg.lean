@@ -138,8 +138,8 @@ parameters, a certified straight-line body, and a certified terminator. -/
     Ending sites q blk.term
 
 private inductive SourceMatches : Wasm.Res → Res → Prop where
-  | ok (ws : Wasm.St) : SourceMatches (.ok ws) (.ret (ws.stack.reverse.map toSmirVal))
-  | ret (ws : Wasm.St) : SourceMatches (.ret ws) (.ret (ws.stack.reverse.map toSmirVal))
+  | ok (ws : Wasm.St) : SourceMatches (.ok ws) (.ret (ws.stack.reverse.map toSmirVal) ws.mem)
+  | ret (ws : Wasm.St) : SourceMatches (.ret ws) (.ret (ws.stack.reverse.map toSmirVal) ws.mem)
   | trap {wt : Wasm.Trap} {mt : Smir.Trap} : TrapMatches wt mt → SourceMatches (.trap wt) (.trap mt)
 
 private def Completes (mi : Wasm.ModuleInst) (p : Site) (ws : Wasm.St) (res : Res) : Prop :=
@@ -152,10 +152,11 @@ private theorem Completes.replay {mi : Wasm.ModuleInst} {p q : Site} {ws next : 
   exact ⟨out, edge out ran, agrees⟩
 
 private theorem ret_eq (blocks : Array Block) (funcs : Array Func) (fuel : Nat)
-    (st : St) (ws : Wasm.St) (ids : List ValId) (stack : StackAt st.env ids ws.stack) :
+    (st : St) (ws : Wasm.St) (ids : List ValId) (stack : StackAt st.env ids ws.stack)
+    (mem : st.mem = ws.mem) :
     Smir.execTerm blocks funcs (fuel + 1) (.ret ids.reverse) st =
-      .ret (ws.stack.reverse.map toSmirVal) := by
-  rw [Cfg.execTerm_ret_nil, List.map_reverse, Cfg.corr_map _ _ _ stack.toCorr, ← List.map_reverse]
+      .ret (ws.stack.reverse.map toSmirVal) ws.mem := by
+  rw [Cfg.execTerm_ret_nil, List.map_reverse, Cfg.corr_map _ _ _ stack.toCorr, ← List.map_reverse, mem]
 
 private theorem Ending.run {mi : Wasm.ModuleInst} {cap : Nat} {blocks : Array Block}
     {sites : Sites} {p : Site} {term : Terminator} (ending : Ending sites p term)
@@ -173,11 +174,11 @@ private theorem Ending.run {mi : Wasm.ModuleInst} {cap : Nat} {blocks : Array Bl
     exact next bid q ws hsite hrel hrun
   cases ending with
   | returnDone ids =>
-    rw [ret_eq blocks funcs fuel st ws ids related.2.2] at ran
+    rw [ret_eq blocks funcs fuel st ws ids related.2.2 related.2.1] at ran
     exact ⟨.ok ws, ⟨0, by rw [Wasm.evalSeq_nil]; exact ⟨rfl, by intro h; cases h⟩⟩,
       ran ▸ SourceMatches.ok ws⟩
   | returnExplicit rest frames ids =>
-    rw [ret_eq blocks funcs fuel st ws ids related.2.2] at ran
+    rw [ret_eq blocks funcs fuel st ws ids related.2.2 related.2.1] at ran
     exact ⟨.ret ws, Wasm.Resumes.explicitReturn mi frames rest ws, ran ▸ SourceMatches.ret ws⟩
   | fallthrough site =>
     exact (jump _ _ site related ran).replay (fun _ h => h.fallthrough)
@@ -333,10 +334,10 @@ private theorem Ending.forward {mi : Wasm.ModuleInst} {cap : Nat} {blocks : Arra
     exact next bid q ws r lt hsite hrel hsrc
   cases ending with
   | returnDone ids =>
-    rw [ret_eq blocks funcs fuel st ws ids related.2.2, src.empty]
+    rw [ret_eq blocks funcs fuel st ws ids related.2.2 related.2.1, src.empty]
     exact .ok ws
   | returnExplicit rest frames ids =>
-    rw [ret_eq blocks funcs fuel st ws ids related.2.2, src.explicitReturn]
+    rw [ret_eq blocks funcs fuel st ws ids related.2.2 related.2.1, src.explicitReturn]
     exact .ret ws
   | fallthrough site =>
     obtain ⟨r, lt, hr⟩ := src.fallthrough

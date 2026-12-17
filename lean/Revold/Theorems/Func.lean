@@ -78,7 +78,7 @@ public theorem func_preserve_straight
     (hbody : blk.body.toList = t'.cur.toList)
     (hterm : blk.term = .ret t'.stack.reverse) :
     execFunc funcs fid (fuel+2) args mem0
-      = .ret (vs'.reverse.map toSmirVal) := by
+      = .ret (vs'.reverse.map toSmirVal) mem1 := by
   -- entry state: zero-filled env with the same memory (unfold entryEnv so the
   -- state literal matches hdisp's form)
   rw [execFunc_unfold funcs f fid (fuel+1) args mem0 hf, hentry]
@@ -103,5 +103,5 @@ public theorem func_preserve_straight
   -- the ret list: t'.stack.reverse.map lookup = vs'.reverse.map toSmirVal via corr_map on
   -- the env-correspondence component of corrM
   have hmap := corr_map t'.stack vs' st1.env hcorr'.1
-  simp [List.map_reverse, hmap]
+  simp [List.map_reverse, hmap, Memory.memEq_of_beq _ _ hcorr'.2]
 

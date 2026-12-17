@@ -13,7 +13,7 @@ private def returnsNine (code : Array Wasm.Instr) (bounds : List Nat)
     let initial : Wasm.St := ⟨#[], [], mem⟩
     match Wasm.evalSeq wasmFuel code.toList default initial,
         Smir.execFunc #[compiled] 0 smirFuel [] mem with
-    | .ok ws, .ret [.i32 9] => decide (ws.stack = [.i32 9])
+    | .ok ws, .ret [.i32 9] final => decide (ws.stack = [.i32 9] ∧ ws.mem = final)
     | _, _ => false
 
 -- The untaken then arm's pushed value must not leak into the else stack.
@@ -131,6 +131,42 @@ private def storeCallee : Wasm.ModuleInst :=
 -- br_table consumes the selector, leaving the values below it intact.
 #guard match Wasm.evalSeq 8 [.block #[.i32Const 9, .i32Const 0, .brTable #[0] 0]] default default with
   | .ok ws => decide (ws.stack = [.i32 9])
+  | _ => false
+
+-- The callee writes memory and returns a high-numbered SSA slot. The caller
+-- reads the write and combines it with the result, in its own environment.
+private def smirStore : Smir.Func :=
+  { signature := ⟨[], [.i32]⟩, nVals := 12, entry := 0, loopBounds := []
+    blocks := #[⟨[], #[.const32 0 0, .const32 7 11, .store 0 0 11], .ret [11]⟩] }
+
+private def smirCaller : Smir.Func :=
+  { signature := ⟨[], [.i32]⟩, nVals := 4, entry := 0, loopBounds := []
+    blocks := #[⟨[], #[], .call 1 [] [0] 1 []⟩,
+                ⟨[], #[.const32 0 1, .load 0 1 2, .bin .add 0 2 3], .ret [3]⟩] }
+
+#guard match Smir.execFunc #[smirCaller, smirStore] 0 4 [] zeroWord with
+  | .ret [.i32 14] final => decide (final = ⟨#[7, 0, 0, 0]⟩)
+  | _ => false
+
+#guard match Smir.execFunc #[smirCaller, smirStore] 0 3 [] zeroWord with
+  | .timeout => true
+  | _ => false
+
+private def smirIndirect (expected : Smir.FuncType) (slot : UInt32) : Smir.Func :=
+  { smirCaller with blocks := #[
+      ⟨[], #[.const32 slot 1], .callIndirect expected #[some 1, none] 1 [] [0] 1 []⟩,
+      ⟨[], #[.const32 0 1, .load 0 1 2, .bin .add 0 2 3], .ret [3]⟩] }
+
+#guard match Smir.execFunc #[smirIndirect ⟨[], [.i32]⟩ 0, smirStore] 0 4 [] zeroWord with
+  | .ret [.i32 14] final => decide (final = ⟨#[7, 0, 0, 0]⟩)
+  | _ => false
+
+#guard match Smir.execFunc #[smirIndirect ⟨[], [.i64]⟩ 0, smirStore] 0 4 [] zeroWord with
+  | .trap .indirectCallTypeMismatch => true
+  | _ => false
+
+#guard match Smir.execFunc #[smirIndirect ⟨[], [.i32]⟩ 1, smirStore] 0 4 [] zeroWord with
+  | .trap .undefinedElem => true
   | _ => false
 
 end Revold.Theorems.CompilerRegression

@@ -11,11 +11,11 @@ an open proof obligation.
 v1 simplifications (documented for the FMIR design review):
 - `call` runs the callee to completion (its own fuel), binds the callee's
   `ret` values to the caller's `dsts`, then continues at `cont` with
-  `contArgs` bound as the continuation block's parameters. The current
-  call evaluator starts with empty callee memory and does not propagate
-  its final memory. The Wasm translator does not yet emit calls.
-- `callIndirect` dispatches through `Module.funcs` by value index; the type
-  check is a validation property, not an execution check.
+  `contArgs` bound as the continuation block's parameters. Callee locals
+  live in a fresh environment; memory is passed in and returned. The Wasm
+  translator does not yet emit calls.
+- `callIndirect` looks up a selector in an immutable table and checks
+  the selected function's complete signature.
 - No global reads/writes yet (globals are constants in v1; mutable globals
   arrive with the memory-side extension).
 -/
@@ -38,13 +38,12 @@ namespace Revold.Smir
   | none => none
   | some l => some l.toArray
 
-/-- Fresh callee frame: the callee's environment is exactly its arguments
-padded with zeros; argument `i` binds to slot `i`. -/
-@[expose] public def mkFrame (args : Array Value) : St :=
-  let n := args.size
-  let env := (List.replicate (n + 8) (.i32 0) |>.toArray)
-  let env := (List.range n).foldl (fun e i => e.set! i args[i]!) env
-  ⟨env, default⟩
+/-- A callee receives caller memory, but owns an environment of exactly
+its declared size, with arguments in the first slots. -/
+@[expose] public def mkFrame (f : Func) (args : Array Value) (mem : ByteArray) : St :=
+  let env := (List.replicate f.nVals (.i32 0) |>.toArray)
+  let env := (List.range args.size).foldl (fun e i => e.setIfInBounds i args[i]!) env
+  ⟨env, mem⟩
 
 /-- Bind a continuation's block parameters from the given argument ids.
 An argument id must already be bound in `st.env` (SSA discipline). -/
@@ -60,8 +59,8 @@ An argument id must already be bound in `st.env` (SSA discipline). -/
 
 /-- Bind call results to destination slots. -/
 @[expose] public def bindDsts (st : St) (dsts : List ValId) (vals : List Value) : Option St :=
-  if dsts.length == vals.length then
-    let env := dsts.zip vals |>.foldl (fun e p => e.set! p.1 p.2) st.env
+  if dsts.length == vals.length && dsts.all (fun id => id < st.env.size) then
+    let env := dsts.zip vals |>.foldl (fun e p => e.setIfInBounds p.1 p.2) st.env
     some { st with env := env }
   else none
 
@@ -70,13 +69,39 @@ An argument id must already be bound in `st.env` (SSA discipline). -/
 terminator dispatch. -/
 public abbrev CfgFuel := Nat
 
+/-- Invoke an already resolved function index. The budget measures depth:
+the callee and continuation both run at the remaining depth. -/
+@[expose] public def execCall (blocks : Array Block) (funcs : Array Func)
+    (caller : St) (fid : FuncId) (args dsts : List ValId)
+    (cont : BlockId) (contArgs : List ValId)
+    (run : Array Block → BlockId → St → Res) : Res :=
+  match funcs[fid]?, callArgs caller args with
+  | none, _ => .trap .undefinedElem
+  | some callee, some vals =>
+    if vals.size ≤ callee.nVals ∧ vals.toList.map Value.ty = callee.signature.params then
+      match run callee.blocks callee.entry (mkFrame callee vals caller.mem) with
+      | .ret results mem =>
+        if results.map Value.ty = callee.signature.results then
+          match bindDsts {caller with mem := mem} dsts results with
+          | none => .trap .unreachable
+          | some bound =>
+            match bindParams blocks cont contArgs bound with
+            | none => .trap .unreachable
+            | some next => run blocks cont next
+        else .trap .unreachable
+      | .timeout => .timeout
+      | .trap t => .trap t
+      | .ok _ => .trap .unreachable
+    else .trap .unreachable
+  | _, _ => .trap .unreachable
+
 mutual
 
 /-- Run one block's straight-line body, then dispatch on its terminator.
 
 `blocks` is the function's block array; `funcs` the module's (for calls);
 `fuel` bounds block entries and terminator dispatches. The result is the function's outcome:
-`.ret vals` on return, `.trap t`, or `.timeout` on fuel exhaustion. -/
+`.ret vals mem` on return, `.trap t`, or `.timeout` on fuel exhaustion. -/
 @[expose] public def execBlock
     (blocks : Array Block) (funcs : Array Func) (fuel : CfgFuel)
     (bid : BlockId) (st : St) : Res :=
@@ -125,44 +150,27 @@ termination_by fuel
         | some st' => execBlock blocks funcs fuel' bid st'
       | _ => .trap .unreachable
     | .call f fnArgs dsts cont contArgs =>
-      match funcs[f]?, callArgs st fnArgs with
-      | some callee, some calleeEnv =>
-        match execBlock callee.blocks funcs fuel' callee.entry
-            (mkFrame calleeEnv) with
-        | .ret vals =>
-          match bindDsts st dsts vals with
-          | none => .trap .unreachable
-          | some st'' =>
-            match bindParams blocks cont contArgs st'' with
-            | none => .trap .unreachable
-            | some st''' => execBlock blocks funcs fuel' cont st'''
-        | .trap t => .trap t
-        | _ => .trap .unreachable
-      | _, _ => .trap .unreachable
-    | .callIndirect _expectedType fn fnArgs dsts cont contArgs =>
-      match st.env[fn]?, callArgs st fnArgs with
-      | some (.i32 fid), some calleeEnv =>
-        match funcs[fid.toNat]? with
-        | some callee =>
-          match execBlock callee.blocks funcs fuel' callee.entry
-              (mkFrame calleeEnv) with
-            | .ret vals =>
-              match bindDsts st dsts vals with
-              | none => .trap .unreachable
-              | some st'' =>
-                match bindParams blocks cont contArgs st'' with
-                | none => .trap .unreachable
-                | some st''' => execBlock blocks funcs fuel' cont st'''
-            | .trap t => .trap t
-            | _ => .trap .unreachable
-        | none => .trap .unreachable
-      | _, _ => .trap .unreachable
-    | .ret vals => .ret (vals.map (fun v => st.env[v]?.getD (.i32 0)))
+      execCall blocks funcs st f fnArgs dsts cont contArgs
+        (fun bs bid next => execBlock bs funcs fuel' bid next)
+    | .callIndirect expected table selector fnArgs dsts cont contArgs =>
+      match st.env[selector]? with
+      | some (.i32 slot) =>
+        match table[slot.toNat]? with
+        | some (some fid) =>
+          match funcs[fid]? with
+          | none => .trap .undefinedElem
+          | some callee =>
+            if callee.signature = expected then
+              execCall blocks funcs st fid fnArgs dsts cont contArgs
+                (fun bs bid next => execBlock bs funcs fuel' bid next)
+            else .trap .indirectCallTypeMismatch
+        | _ => .trap .undefinedElem
+      | _ => .trap .unreachable
+    | .ret vals => .ret (vals.map (fun v => st.env[v]?.getD (.i32 0))) st.mem
 termination_by fuel
 end
 
-/-- Execute a function: entry block, generous initial state (memory empty;
-the caller injects its memory before/after — v1 runs functions standalone). -/
+/-- Execute a function from its entry with the supplied arguments and memory. -/
 @[expose] public def execFunc (funcs : Array Func) (fid : FuncId) (fuel : CfgFuel)
     (args : List Value) (mem : ByteArray) : Res :=
   match funcs[fid]? with

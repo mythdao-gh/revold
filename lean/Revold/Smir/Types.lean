@@ -110,11 +110,10 @@ public inductive Terminator where
   /-- direct call: bind results to `dsts`, continue at `cont` -/
   | call (f : FuncId) (fnArgs : List ValId) (dsts : List ValId)
     (cont : BlockId) (contArgs : List ValId)
-  /-- indirect call through the table: `fn` holds the function index (the
-    table lookup itself is inlined by the L0→L1 translation); the expected
-    type is `expectedType` (validation proved the check redundant) -/
-  | callIndirect (expectedType : TypeId) (fn : ValId) (fnArgs : List ValId)
-    (dsts : List ValId) (cont : BlockId) (contArgs : List ValId)
+  /-- Indirect call through an immutable table snapshot. The runtime
+  checks the selected function against the expected signature. -/
+  | callIndirect (expected : FuncType) (table : Array (Option FuncId))
+    (selector : ValId) (fnArgs dsts : List ValId) (cont : BlockId) (contArgs : List ValId)
   /-- return from the function -/
   | ret (vals : List ValId)
 deriving Repr, Inhabited

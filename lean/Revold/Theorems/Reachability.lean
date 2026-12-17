@@ -31,8 +31,7 @@ public def Corresponds (points : PointMap) (bid : BlockId)
     corrM st.env st.mem ids src.state.stack src.state.mem
 
 /-- Observable L0 exits. A branch to an enclosing label and fuel exhaustion
-are not function exits. The returned state retains memory for reasoning
-about intermediate results, even though SMIR `Res.ret` omits it. -/
+are not function exits. A returned state includes the final memory. -/
 public inductive Exit where
   | returned (state : Wasm.St)
   | trapped (trap : Wasm.Trap)
@@ -68,12 +67,13 @@ public inductive TrapMatches : Wasm.Trap → Trap → Prop where
   | intOverflow : TrapMatches .intOverflow .intOverflow
   | outOfBounds : TrapMatches .outOfBounds .outOfBounds
   | undefinedElem : TrapMatches .undefinedElem .undefinedElem
+  | indirectCallTypeMismatch : TrapMatches .indirectCallTypeMismatch .indirectCallTypeMismatch
   | unreachable : TrapMatches .unreachable .unreachable
 
 /-- SMIR return order is bottom-first; the Wasm operand stack is top-first. -/
 public inductive ResultMatches : Exit → Res → Prop where
   | returned (ws : Wasm.St) : ResultMatches (.returned ws)
-      (.ret (ws.stack.reverse.map toSmirVal))
+      (.ret (ws.stack.reverse.map toSmirVal) ws.mem)
   | trapped {wt : Wasm.Trap} {mt : Trap} : TrapMatches wt mt →
       ResultMatches (.trapped wt) (.trap mt)
 
@@ -175,7 +175,8 @@ public theorem execBlock_complete (mi : Wasm.ModuleInst) (points : PointMap)
             exact ⟨out, replay out reaches, hmatch⟩
           | ret ids ws hcorr reaches =>
             rw [execTerm_ret_nil blocks funcs ids.reverse st' fuel, List.map_reverse,
-              corr_map ids ws.stack st'.env hcorr.1, ← List.map_reverse] at ran
+              corr_map ids ws.stack st'.env hcorr.1, ← List.map_reverse,
+              Memory.memEq_of_beq _ _ hcorr.2] at ran
             exact ⟨.returned ws, reaches, ran ▸ ResultMatches.returned ws⟩
 
 /-- Function-entry form of backward reachability. The caller supplies the
@@ -267,7 +268,7 @@ does not rely on a non-timeout hypothesis that never holds. -/
 public theorem transFunc_empty_block_runs (bounds : List Nat) (typeIdx : Nat)
     (f : Func) (mem : ByteArray)
     (translated : Smir.FromWasm.transFunc bounds ⟨[], []⟩ ⟨typeIdx, #[.block #[]]⟩ = some f) :
-    execFunc #[f] 0 4 [] mem = .ret [] := by
+    execFunc #[f] 0 4 [] mem = .ret [] mem := by
   rw [Smir.FromWasm.transFunc_empty_block] at translated
   cases translated
   rw [Func.execFunc_entry _ 0 _ 4 [] mem rfl]

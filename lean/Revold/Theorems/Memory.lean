@@ -80,7 +80,7 @@ public abbrev corrM (env : Array Smir.Value) (smir : ByteArray)
   corr env ids vs ∧ smir == m0
 
 /-- ByteArray BEq reflects equality (via the underlying Array). -/
-theorem memEq_of_beq (a b : ByteArray) (h : (a == b) = true) : a = b := by
+public theorem memEq_of_beq (a b : ByteArray) (h : (a == b) = true) : a = b := by
   have hd : (a.data == b.data) = true := h
   simp only [beq_iff_eq] at hd
   exact ByteArray.ext hd

@@ -8,9 +8,8 @@ bounds that validation established.
 v1 simplifications (documented for the SMIR design review):
 - `call` binds the callee's results and continues at the continuation
   block; no operand-stack sharing across frames.
-- `callIndirect` takes the function index directly in `fn` (the table
-  lookup is inlined by the L0→L1 translation); the type check is a
-  validation property, not an execution check.
+- `callIndirect` resolves an immutable table slot and checks its signature
+  in the CFG evaluator (Run.lean).
 - `br`/`brIf`/`switch` carry whole parameter lists, not stack slices.
 - Unchecked division by zero yields 0 (wrapping hardware semantics).
 -/
@@ -48,6 +47,7 @@ public inductive Trap where
   | intOverflow
   | outOfBounds
   | undefinedElem
+  | indirectCallTypeMismatch
   | unreachable
 deriving DecidableEq, Repr
 
@@ -66,13 +66,13 @@ public structure St where
   mem : ByteArray
 deriving Inhabited, Repr
 
-/-- Evaluation outcome of a (sub)execution. `ret` carries the returning
-function's result values for the caller's continuation to bind. -/
+/-- Evaluation outcome. Return carries the result values and final memory
+so a call continuation can resume in the caller's frame. -/
 public inductive Res where
   | ok (st : St)
   | trap (t : Trap)
   | timeout
-  | ret (vals : List Value)
+  | ret (vals : List Value) (mem : ByteArray)
 deriving Repr
 
 /-! ## Instruction semantics -/

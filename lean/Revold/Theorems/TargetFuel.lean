@@ -13,7 +13,7 @@ open Revold.Theorems.StraightLine (execFrom)
 `visit` denotes a terminator outside this fragment, not a runtime trap. -/
 public inductive Visit where
   | next (bid : BlockId) (st : St)
-  | ret (vals : List Value)
+  | ret (vals : List Value) (mem : ByteArray)
   | trap (t : Trap)
 
 @[expose] public def jump (blocks : Array Block) (dst : BlockId) (args : List ValId) (st : St) : Visit :=
@@ -34,14 +34,14 @@ public inductive Visit where
         match st'.env[cond]? with
         | some (.i32 c) => some (if c != 0 then jump blocks yes ya st' else jump blocks no na st')
         | _ => some (.trap .unreachable)
-      | .ret vals => some (.ret (vals.map fun v => st'.env[v]?.getD (.i32 0)))
+      | .ret vals => some (.ret (vals.map fun v => st'.env[v]?.getD (.i32 0)) st'.mem)
       | _ => none
 
 @[expose] public def Visit.resume (v : Visit) (blocks : Array Block) (funcs : Array Func)
     (fuel : Nat) : Res :=
   match v with
   | .next bid st => execBlock blocks funcs fuel bid st
-  | .ret vals => .ret vals
+  | .ret vals mem => .ret vals mem
   | .trap t => .trap t
 
 /-- Each call-free visit can be replayed by the actual executor with two
@@ -98,8 +98,8 @@ public theorem visit_exec (blocks : Array Block) (funcs : Array Func) (bid : Blo
 
 /-- Count actual visits, including repeated visits to the same block. -/
 public inductive Trace (blocks : Array Block) : BlockId → St → Nat → Res → Prop where
-  | ret {bid : BlockId} {st : St} {vals : List Value} :
-      visit blocks bid st = some (.ret vals) → Trace blocks bid st 1 (.ret vals)
+  | ret {bid : BlockId} {st : St} {vals : List Value} {mem : ByteArray} :
+      visit blocks bid st = some (.ret vals mem) → Trace blocks bid st 1 (.ret vals mem)
   | trap {bid : BlockId} {st : St} {t : Trap} :
       visit blocks bid st = some (.trap t) → Trace blocks bid st 1 (.trap t)
   | next {bid dst : BlockId} {st st' : St} {visits : Nat} {res : Res} :

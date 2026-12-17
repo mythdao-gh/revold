@@ -389,7 +389,7 @@ public theorem transFunc_linear_complete (bounds : List Nat) (ft : Wasm.FuncType
         change Smir.Res.trap _ = res at ran
         exact ⟨.trapped _, Reachability.reaches_trap wf.body.toList.length source,
           ran ▸ ResultMatches.trapped htrap⟩
-      | @ok ws' st' _ _ hfinal =>
+      | @ok ws' st' _ hmem hfinal =>
         change Smir.execTerm _ funcs fuel (.ret t.stack.reverse) st' = res at ran
         cases fuel with
         | zero =>
@@ -397,7 +397,7 @@ public theorem transFunc_linear_complete (bounds : List Nat) (ft : Wasm.FuncType
           exact (finished ran.symm).elim
         | succ fuel =>
           rw [Cfg.execTerm_ret_nil _ funcs _ st' fuel, List.map_reverse,
-            Cfg.corr_map _ _ _ hfinal.toCorr, ← List.map_reverse] at ran
+            Cfg.corr_map _ _ _ hfinal.toCorr, ← List.map_reverse, hmem] at ran
           exact ⟨.returned ws', Reachability.reaches_ok wf.body.toList.length source,
             ran ▸ ResultMatches.returned ws'⟩
 
