@@ -31,4 +31,21 @@ and value slots stay unchanged. This conversion does not infer a budget. -/
     some ⟨f.entry, f.nVals, f.blocks.map arm⟩
   else none
 
+/-- A successful FMIR conversion carries the source's call-free certificate.
+The total fallback in `transfer` is therefore unreachable after lowering. -/
+public theorem lower_callFree {f : Smir.Func} {p : Program}
+    (lowered : lower f = some p) :
+    f.blocks.all (fun blk => callFree blk.term) = true := by
+  unfold lower at lowered
+  split at lowered
+  · assumption
+  · contradiction
+
+/-- A source function containing a call is refused before any FMIR program is
+constructed. This keeps compiler refusal distinct from runtime trapping. -/
+public theorem lower_refuses_calls {f : Smir.Func}
+    (notFree : f.blocks.all (fun blk => callFree blk.term) = false) :
+    lower f = none := by
+  simp [lower, notFree]
+
 end Revold.Fmir.FromSmir

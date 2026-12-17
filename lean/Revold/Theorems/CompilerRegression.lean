@@ -321,6 +321,10 @@ private def flattenBranch (selector : UInt32) : Option Fmir.Program := do
 #guard (Fmir.FromSmir.lower smirCaller).isNone
 #guard (Fmir.FromSmir.lower (smirIndirect ⟨[], [.i32]⟩ 0)).isNone
 
+-- Calls are compiler refusals at the SMIR→FMIR seam, not runtime traps.
+example : Fmir.FromSmir.lower smirCaller = none := by native_decide
+example : Fmir.FromSmir.lower (smirIndirect ⟨[], [.i32]⟩ 0) = none := by native_decide
+
 -- Exercise the whole verified slice with real module initialization.
 private def pipelineModule (selector : UInt32) : Wasm.Module :=
   { initialModule with funcs := #[⟨0, #[.i32Const selector,
