@@ -36,5 +36,12 @@ a two-arm example: the nonzero arm returns a constant, the zero arm traps
 with divide-by-zero, and extra ticks preserve either result. The entry tag
 is fixed by the circuit, not supplied by the prover.
 
+`CleanLowering.BankChannel` preallocates byte messages for the initial
+bank and its post-store snapshot. Messages are keyed by version and byte
+address. Clean multiset balance holds exactly for the two matching bank
+claims when `4 * capacity < p`. In particular, a read cannot match a
+byte from the other version. This is a single static store, not a general
+read/write memory component.
+
 General guarded arm effects, parameter reads in the Wasm frontend, and
-channel-backed memory remain open.
+multi-step channel-backed memory remain open.

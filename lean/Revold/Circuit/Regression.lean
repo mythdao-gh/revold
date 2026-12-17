@@ -1,6 +1,6 @@
 import Revold.Circuit.ClosedAddition32
 import Revold.Circuit.Branch32
-import Revold.Circuit.DenseBank
+import Revold.Circuit.BankChannel
 import Revold.Circuit.GuardedBranch
 import Clean.Circuit.WitnessGeneration
 
@@ -108,5 +108,39 @@ private def guardedResult (x : UInt32) (ticks : Nat) : Option Smir.Res :=
 #guard match guardedResult 256 1 with
   | some .timeout => true
   | _ => false
+
+private def channelBank : Vector (Expression (F p1009)) 6 :=
+  #v[9, 8, 7, 6, 5, 4]
+
+private def channelWord : U32 (Expression (F p1009)) := ⟨0x78, 0x56, 0x34, 0x12⟩
+
+private def channelEnv : Environment (F p1009) :=
+  (ProverEnvironment.fromArray #[] (fun _ _ => #[]) (ProverHint.empty (F p1009))).toEnvironment
+
+private def channelAccepts (oldClaim newClaim : Vector (Expression (F p1009)) 6) : Prop :=
+  (Balance.multiset (F := F p1009)).Balanced
+    (((BankChannel.main 1 channelBank channelWord oldClaim newClaim).operations 0).interactionValues channelEnv)
+
+-- The correct unaligned snapshot balances against the actual Clean messages.
+example : channelAccepts channelBank #v[9, 0x78, 0x56, 0x34, 0x12, 4] := by
+  apply (BankChannel.balance_iff (by decide : 4 * 6 < p1009) _ _ _ _ _ _ _).mpr
+  refine ⟨rfl, ?_⟩
+  apply Vector.ext
+  intro i hi
+  have casesI : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 := by omega
+  rcases casesI with rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp [DenseBank.write, channelBank, channelWord, U32.map, circuit_norm]
+
+-- A stale read cannot use the identical byte supplied by the old version.
+example : ¬channelAccepts channelBank channelBank := by
+  intro h
+  have eq := ((BankChannel.balance_iff (by decide : 4 * 6 < p1009) _ _ _ _ _ _ _).mp h).2
+  have byte := congrArg (fun bank : Vector (F p1009) 6 => bank[1]) eq
+  have old : (Vector.map (Expression.eval channelEnv) channelBank)[1] = (8 : F p1009) := by
+    simp [channelBank, circuit_norm]
+  have new : (DenseBank.write (channelBank.map (Expression.eval channelEnv)) 1
+    (channelWord.map (Expression.eval channelEnv)))[1] = (0x78 : F p1009) := by
+    simp [DenseBank.write, channelWord, U32.map, circuit_norm]
+  exact (by decide : (8 : F p1009) ≠ 0x78) (old.symm.trans (byte.trans new))
 
 end Revold.CleanLowering.Regression

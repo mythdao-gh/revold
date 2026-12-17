@@ -49,3 +49,4 @@ public import Revold.Circuit.Branch32
 public import Revold.Circuit.WordStorage
 public import Revold.Circuit.DenseBank
 public import Revold.Circuit.GuardedBranch
+public import Revold.Circuit.BankChannel
