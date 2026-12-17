@@ -265,6 +265,27 @@ public theorem bindDsts_agree (st : Smir.St) (dsts surviving : List Smir.ValId)
   simp only [Smir.bindDsts, List.length_map, len, BEq.refl, check, Bool.and_self, ite_true]
   rfl
 
+/-- A typed edge transfers the declaration-order arguments to the block's
+parameter destinations while preserving other live values and memory. The
+source slots may overlap the destination slots; all reads precede writes. -/
+public theorem bindParams_agree (blocks : Array Smir.Block) (bid : Smir.BlockId)
+    (blk : Smir.Block) (st : Smir.St) (args surviving : List Smir.ValId)
+    (values below : List Wasm.Value) (found : blocks[bid]? = some blk)
+    (inputs : StackAt st.env args values) (stack : StackAt st.env surviving below)
+    (types : (values.map Wasm.Value.typeOf).map transTy = blk.params.map Prod.snd)
+    (unique : (blk.params.map Prod.fst).Nodup)
+    (room : ∀ id ∈ blk.params.map Prod.fst, id < st.env.size)
+    (fresh : ∀ id ∈ surviving, id ∉ blk.params.map Prod.fst) :
+    ∃ next, Smir.bindParams blocks bid args st = some next ∧ next.mem = st.mem ∧
+      StackAt next.env ((blk.params.map Prod.fst).reverse ++ surviving) (values.reverse ++ below) := by
+  have len : (blk.params.map Prod.fst).length = values.length := by
+    simpa only [List.length_map] using (congrArg List.length types).symm
+  obtain ⟨next, written, memory, live⟩ :=
+    bindDsts_agree st (blk.params.map Prod.fst) surviving values below len unique room fresh stack
+  refine ⟨next, ?_, memory, live⟩
+  have typed := (argument_types values).trans types
+  simp [Smir.bindParams, found, mapM_lookup _ _ _ inputs, typed, unique, written]
+
 /-- Resume the two callers after a successful callee return. The SMIR
 continuation sees the same memory and stack values as the Wasm suffix. -/
 public theorem resumeCall_agrees (ty : Wasm.FuncType) (caller returned : Wasm.St)

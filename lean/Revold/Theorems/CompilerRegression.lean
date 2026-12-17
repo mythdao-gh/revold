@@ -262,4 +262,28 @@ private def runsWithCheckedBudget (selector : UInt32) : Bool :=
         | _ => false
       | _ => false
 
+-- Overlapping source and destination slots are read in parallel. Invalid
+-- edges trap; they never synthesize an i32 zero for a missing argument.
+private def typedEdge (params : List (Smir.ValId × Smir.Ty)) (args : List Smir.ValId) : Smir.Res :=
+  let f : Smir.Func :=
+    { signature := ⟨[], [.i32, .i64]⟩, nVals := 3, entry := 0, loopBounds := []
+      blocks := #[⟨[], #[.const32 7 0, .const64 9 1, .const32 42 2], .jmp 1 args⟩,
+                  ⟨params, #[], .ret [1, 0, 2]⟩] }
+  Smir.execFunc #[f] 0 4 [] zeroWord
+
+#guard match typedEdge [(1, .i32), (0, .i64)] [0, 1] with
+  | .ret [.i32 7, .i64 9, .i32 42] mem => mem == zeroWord
+  | _ => false
+
+private def trapsAtEdge (params : List (Smir.ValId × Smir.Ty)) (args : List Smir.ValId) : Bool :=
+  match typedEdge params args with
+  | .trap .unreachable => true
+  | _ => false
+
+#guard trapsAtEdge [(1, .i32), (0, .i64)] [0]
+#guard trapsAtEdge [(1, .i32), (0, .i64)] [0, 3]
+#guard trapsAtEdge [(1, .i32), (0, .i64)] [1, 0]
+#guard trapsAtEdge [(1, .i32), (1, .i64)] [0, 1]
+#guard trapsAtEdge [(1, .i32), (3, .i64)] [0, 1]
+
 end Revold.Theorems.CompilerRegression

@@ -45,23 +45,22 @@ its declared size, with arguments in the first slots. -/
   let env := (List.range args.size).foldl (fun e i => e.setIfInBounds i args[i]!) env
   ⟨env, mem⟩
 
-/-- Bind a continuation's block parameters from the given argument ids.
-An argument id must already be bound in `st.env` (SSA discipline). -/
-@[expose] public def bindParams (blocks : Array Block) (bid : BlockId) (args : List ValId)
-    (st : St) : Option St :=
-  match blocks[bid]? with
-  | none => none
-  | some blk =>
-    if args.length == blk.params.length then
-      let env := args.foldl (fun e a => e.set! a (st.env[a]?.getD (.i32 0))) st.env
-      some { st with env := env }
-    else none
-
-/-- Bind call results to destination slots. -/
+/-- Bind values to destination slots. -/
 @[expose] public def bindDsts (st : St) (dsts : List ValId) (vals : List Value) : Option St :=
   if dsts.length == vals.length && dsts.all (fun id => id < st.env.size) then
     let env := dsts.zip vals |>.foldl (fun e p => e.setIfInBounds p.1 p.2) st.env
     some { st with env := env }
+  else none
+
+/-- Read every argument before writing any parameter slot. Reject missing
+arguments, wrong types, and duplicate or out-of-bounds destinations. -/
+@[expose] public def bindParams (blocks : Array Block) (bid : BlockId) (args : List ValId)
+    (st : St) : Option St := do
+  let blk ← blocks[bid]?
+  let vals ← args.mapM fun id => st.env[id]?
+  let dsts := blk.params.map Prod.fst
+  if vals.map Value.ty = blk.params.map Prod.snd ∧ dsts.Nodup then
+    bindDsts st dsts vals
   else none
 
 

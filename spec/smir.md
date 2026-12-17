@@ -61,15 +61,17 @@ and bitwise/shift ops.
 
 ### Structure
 
-- `Block` = `params : List Ty`, `body : Array Instr`, `term : Terminator`
+- `Block` = `params : List (ValId × Ty)`, `body : Array Instr`, `term : Terminator`
 - `Func` = `signature`, `nVals`, `entry : BlockId`, `blocks : Array Block`,
   `loopBounds : List (BlockId × Nat)`
 - `Module` = `types`, `funcs`, `memoryPages : Nat`, `globals`
 
 ## Semantics (evaluator, `Exec.lean`)
 
-- State: `St = ⟨env : Array Value, mem : ByteArray⟩`. Block parameters are
-  bound positionally into `env` at entry; SSA values are never reassigned.
+- State: `St = ⟨env : Array Value, mem : ByteArray⟩`. Each edge reads its
+  arguments before binding them to the destination block’s parameter slots.
+  Missing values, arity or type mismatches, and duplicate or out-of-bounds
+  parameter destinations trap. A loop can rebind its parameters on re-entry.
 - Calls: the callee gets a fresh environment sized by `nVals` and the
   caller's memory. Return binds result values to `dsts` and passes final
   memory to `cont`. Callee fuel exhaustion propagates as a timeout.

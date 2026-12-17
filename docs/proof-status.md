@@ -11,6 +11,7 @@ this table honest — a row is `proven` only when its theorem exists and compile
 | readU32Le/writeU32Le agreement | L0↔L1 | `readU32Le_agree`/`writeU32Le_agree` | **proven (rfl)** |
 | WASM→SMIR translation (CFG, calls, traps) | L0→L1 | `Spec_wasm ⇔ Spec_smir` | both directions proven for accepted functions; deriving a static budget from loop declarations and supporting calls remain open |
 | CFG terminator agreement (empty-parameter edges) | L0→L1 | `execTerm_jmp_nil`, `execTerm_brIf_nil`, `execTerm_switch_nil` (Theorems/Cfg) | **proven, sorry-free** |
+| Typed block parameter binding | L1 | `bindParams_agree` (Theorems/CallAgreement) | **proven**: parallel argument reads, typed destinations, and preservation of unrelated live values and memory; Wasm lowering still emits empty parameters |
 | Wasm branch tables | L0↔L1 | `lowerTable_select`, `transFunc_equiv` | **proven** for accepted targets, including defaults and loop backedges |
 | Initial table snapshots | L0→L1 | `Module.instantiate_indices`, `transModule_resolveIndirect` | **proven**: a snapshot from the source AST preserves dispatch against translated function indices |
 | Local call execution | L0↔L1 | `execDirect_agrees`, `execIndirect_agrees`, `execIndirect_trap_agrees` (Theorems/CallAgreement) | **proven** under callee and continuation agreement; lowering still refuses calls |

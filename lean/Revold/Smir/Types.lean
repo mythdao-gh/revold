@@ -120,11 +120,10 @@ deriving Repr, Inhabited
 
 /-! ## Structure -/
 
-/-- A block: typed parameters, straight-line instructions, one terminator.
-Parameter count must equal the arity of every jump into the block
-(validation). -/
+/-- A block with typed destination slots, a straight-line body, and one terminator.
+Incoming arguments bind to the parameter slots in declaration order. -/
 public structure Block where
-  params : List Ty
+  params : List (ValId × Ty)
   body : Array Instr
   term : Terminator
 deriving Repr, Inhabited

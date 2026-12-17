@@ -159,28 +159,19 @@ public theorem execBlock_compose (blocks : Array Block) (funcs : Array Func)
 public theorem bindParams_nil (blocks : Array Block) (bid : BlockId) (st : St)
     (blk : Block) (hblock : blocks[bid]? = some blk) (hp : blk.params = []) :
     bindParams blocks bid [] st = some st := by
-  simp only [bindParams, hblock, hp]
-  rfl
+  simp [bindParams, bindDsts, hblock, hp]
 
 /-- Binding no parameters at a block is deterministic: it succeeds iff the
 block exists and has no parameters. -/
 public theorem bindParams_nil_eq (blocks : Array Block) (bid : BlockId) (st : St)
     (r : Option St) (h : bindParams blocks bid [] st = r) :
     r = some st ∨ r = none := by
-  unfold bindParams at h
-  split at h
-  · -- blocks[bid]? = none: result is none
-    exact Or.inr h.symm
-  · next blk _heq =>
-    cases hz : blk.params.length with
-    | zero =>
-      rw [hz] at h
-      simp only [List.length_nil, BEq.refl, ite_true, List.foldl] at h
-      exact Or.inl h.symm
-    | succ n =>
-      rw [hz] at h
-      simp only [List.length_nil] at h
-      exact Or.inr h.symm
+  cases hb : blocks[bid]? with
+  | none => exact Or.inr (by simpa [bindParams, hb] using h.symm)
+  | some blk =>
+    cases hp : blk.params with
+    | nil => exact Or.inl (h.symm.trans (bindParams_nil blocks bid st blk hb hp))
+    | cons p ps => exact Or.inr (by simpa [bindParams, hb, hp] using h.symm)
 
 /-! ## Terminator agreement -/
 
