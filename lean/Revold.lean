@@ -50,4 +50,5 @@ public import Revold.Circuit.WordStorage
 public import Revold.Circuit.DenseBank
 public import Revold.Circuit.GuardedBranch
 public import Revold.Circuit.BankChannel
+public import Revold.Circuit.StaticStores
 public import Revold.Circuit.CompiledClock

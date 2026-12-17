@@ -1,6 +1,6 @@
 import Revold.Circuit.ClosedAddition32
 import Revold.Circuit.Branch32
-import Revold.Circuit.BankChannel
+import Revold.Circuit.StaticStores
 import Revold.Circuit.GuardedBranch
 import Clean.Circuit.WitnessGeneration
 
@@ -205,5 +205,21 @@ example : ¬timelineAccepts (fun t => expectedSnapshots (if t = 2 then 1 else t)
   apply neq
   rw [newestSnapshot] at byte
   simpa [expectedSnapshots, channelBank, DenseBank.write, circuit_norm] using byte
+
+-- The whole word must fit. Shrinking the bank by one byte makes the second
+-- store trap, even though its starting address and first three bytes fit.
+private def staticStores : List (Nat × UInt32) := [(1, 0x12345678), (2, 0x90abcdef)]
+
+#guard StaticStores.fits 6 staticStores
+#guard !StaticStores.fits 5 staticStores
+#guard (StaticStores.lower channelBank staticStores expectedSnapshots).isSome
+#guard (StaticStores.lower (#v[9, 8, 7, 6, 5] : Vector (Expression (F p1009)) 5) staticStores
+  (fun _ => #v[0, 0, 0, 0, 0])).isNone
+#guard match Fmir.exec (StaticStores.program staticStores) 1 [] ⟨#[9, 8, 7, 6, 5, 4]⟩ with
+  | .ret [] mem => mem.data == #[9, 0x78, 0xef, 0xcd, 0xab, 0x90]
+  | _ => false
+#guard match Fmir.exec (StaticStores.program staticStores) 1 [] ⟨#[9, 8, 7, 6, 5]⟩ with
+  | .trap .outOfBounds => true
+  | _ => false
 
 end Revold.CleanLowering.Regression
