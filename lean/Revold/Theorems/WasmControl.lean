@@ -282,6 +282,26 @@ public theorem Resumes.branch {mi : ModuleInst} {ks : List Frame} {n : Nat} {st 
   rw [evalSeq.eq_def 1 (.br n :: rest) mi st]
   exact Finishes.branch target h
 
+/-- A well-typed table selector reduces to the selected lexical branch. -/
+public theorem evalSeq_brTable_i32 (fuel : Nat) (targets : Array Nat) (fallback : Nat)
+    (rest : List Instr) (mi : ModuleInst) (st : St) (c : UInt32) (tl : List Value)
+    (stack : st.stack = .i32 c :: tl) :
+    evalSeq (fuel+1) (.brTable targets fallback :: rest) mi st =
+      .br (targets[c.toNat]?.getD fallback) { st with stack := tl } := by
+  rw [evalSeq.eq_def (fuel+1)]
+  dsimp only
+  rw [stack]
+
+public theorem Resumes.tableBranch {mi : ModuleInst} {targets : Array Nat} {fallback : Nat}
+    {ks tail : List Frame} {code rest : List Instr} {st : St} {out : Res}
+    {c : UInt32} {tl : List Value} (stack : st.stack = .i32 c :: tl)
+    (target : branchFrame (targets[c.toNat]?.getD fallback) ks = some (code, tail))
+    (h : Resumes mi code tail { st with stack := tl } out) :
+    Resumes mi (.brTable targets fallback :: rest) ks st out := by
+  refine ⟨1, ?_⟩
+  rw [evalSeq_brTable_i32 0 _ _ _ _ _ _ _ stack]
+  exact Finishes.branch target h
+
 public theorem Resumes.explicitReturn (mi : ModuleInst) (ks : List Frame) (rest : List Instr)
     (st : St) : Resumes mi (.return_ :: rest) ks st (.ret st) := by
   refine ⟨1, ?_⟩

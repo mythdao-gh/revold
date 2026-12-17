@@ -101,6 +101,39 @@ private theorem Body.run {cap : Nat} {p q : Site} {ops : List Instr}
         exact .ok final r (fun out h => Wasm.Resumes.linearStep linear hw (replay out h))
       | error wt trap replay => exact .error wt trap (Wasm.Resumes.linearStep linear hw replay)
 
+/-- A table edge either exits a label or restarts its enclosing loop. -/
+public inductive TableDest (frames : List Wasm.Frame) (n : Nat) (ids : List ValId) : Site → Prop where
+  | direct {code : List Wasm.Instr} {ks : List Wasm.Frame} :
+      Wasm.branchFrame n frames = some (code, ks) → TableDest frames n ids ⟨code, ks, ids⟩
+  | restart {body : Array Wasm.Instr} {after : List Wasm.Instr} {ks : List Wasm.Frame} :
+      Wasm.branchFrame n frames = some (.loop body :: after, ks) →
+      TableDest frames n ids ⟨body.toList, ⟨after, .loop body :: after⟩ :: ks, ids⟩
+
+private theorem TableDest.replay {mi : Wasm.ModuleInst} {targets : Array Nat} {fallback : Nat}
+    {frames : List Wasm.Frame} {ids : List ValId} {q : Site} {c : UInt32}
+    {tl : List Wasm.Value} {ws : Wasm.St} {rest : List Wasm.Instr} {out : Wasm.Res}
+    (edge : TableDest frames (targets[c.toNat]?.getD fallback) ids q)
+    (stack : ws.stack = .i32 c :: tl)
+    (h : Wasm.Resumes mi q.code q.frames { ws with stack := tl } out) :
+    Wasm.Resumes mi (.brTable targets fallback :: rest) frames ws out := by
+  cases edge with
+  | direct target => exact Wasm.Resumes.tableBranch stack target h
+  | restart target => exact Wasm.Resumes.tableBranch stack target h.enterLoop
+
+private theorem TableDest.forward {mi : Wasm.ModuleInst} {targets : Array Nat} {fallback : Nat}
+    {frames : List Wasm.Frame} {ids : List ValId} {q : Site} {c : UInt32}
+    {tl : List Wasm.Value} {ws : Wasm.St} {rest : List Wasm.Instr} {out : Wasm.Res} {rank : Nat}
+    (edge : TableDest frames (targets[c.toNat]?.getD fallback) ids q)
+    (stack : ws.stack = .i32 c :: tl)
+    (h : Wasm.ResumesAt mi (.brTable targets fallback :: rest) frames ws out rank) :
+    ∃ r < rank, Wasm.ResumesAt mi q.code q.frames { ws with stack := tl } out r := by
+  cases edge with
+  | direct target => exact h.tableBranch stack target
+  | restart target =>
+    obtain ⟨r, lt, loop⟩ := h.tableBranch stack target
+    obtain ⟨r', lt', run⟩ := loop.enterLoop
+    exact ⟨r', Nat.lt_trans lt' lt, run⟩
+
 /-- Static certificate for the end of a block. Jumps are justified by
 lexical label resolution, not by a runtime simulation hypothesis. -/
 public inductive Ending (sites : Sites) : Site → Terminator → Prop where
@@ -124,6 +157,11 @@ public inductive Ending (sites : Sites) : Site → Terminator → Prop where
       Wasm.branchFrame n frames = some (.loop body :: after, targetFrames) →
       sites dst = some ⟨body.toList, ⟨after, .loop body :: after⟩ :: targetFrames, ids⟩ →
       Ending sites ⟨.br n :: rest, frames, ids⟩ (.jmp dst [])
+  | table {targets : Array Nat} {fallback : Nat} {targs : Array BlockId} {tdefault : BlockId}
+      {rest : List Wasm.Instr} {frames : List Wasm.Frame} {cond : ValId} {ids : List ValId} :
+      (∀ (i : Nat), ∃ q, sites (targs[i]?.getD tdefault) = some q ∧
+        TableDest frames (targets[i]?.getD fallback) ids q ∧ q.ids = ids) →
+      Ending sites ⟨.brTable targets fallback :: rest, frames, cond :: ids⟩ (.switch cond targs tdefault [])
   | if_ {yes no : BlockId} {yesBody noBody : Array Wasm.Instr} {rest : List Wasm.Instr}
       {frames : List Wasm.Frame} {cond : ValId} {ids : List ValId} :
       sites yes = some ⟨yesBody.toList, ⟨rest, rest⟩ :: frames, ids⟩ →
@@ -188,6 +226,27 @@ private theorem Ending.run {mi : Wasm.ModuleInst} {cap : Nat} {blocks : Array Bl
     exact (jump _ _ site related ran).replay (fun _ h => h.enterLoop)
   | loopRestart target site =>
     exact (jump _ _ site related ran).replay (fun _ h => Wasm.Resumes.branch target h.enterLoop)
+  | @table targets fallback targs tdefault rest frames cond ids edges =>
+    obtain ⟨capEq, mem, stack⟩ := related
+    cases ws with
+    | mk locals vs wm =>
+      cases vs with
+      | nil => cases stack
+      | cons v tl =>
+        cases stack with
+        | cons hc ht =>
+          cases v with
+          | i32 c =>
+            obtain ⟨q, site, edge, hids⟩ := edges c.toNat
+            obtain ⟨blk, _, hb, hp, _, _⟩ := cert _ q site
+            rw [Cfg.execTerm_switch_nil _ _ _ _ _ _ _ _ _ hc hb hp] at ran
+            exact (next _ q ⟨locals, tl, wm⟩ site ⟨capEq, mem, hids.symm ▸ ht⟩ ran).replay
+              (fun _ h => TableDest.replay edge rfl h)
+          | _ =>
+            simp only [Smir.execTerm, hc, toSmirVal] at ran
+            refine ⟨.trap .unreachable, ⟨1, ?_⟩, ran ▸ SourceMatches.trap .unreachable⟩
+            rw [Wasm.evalSeq.eq_def 1]
+            exact Wasm.Finishes.trap _ _ _
   | @if_ yes no yesBody noBody rest frames cond ids hy hn =>
     obtain ⟨capacity, mem, stack⟩ := related
     cases ws with
@@ -352,6 +411,26 @@ private theorem Ending.forward {mi : Wasm.ModuleInst} {cap : Nat} {blocks : Arra
     obtain ⟨r, lt, hr⟩ := src.branch target
     obtain ⟨r', lt', hr'⟩ := hr.enterLoop
     exact jump _ _ r' (Nat.lt_trans lt' lt) site related hr'
+  | @table targets fallback targs tdefault rest frames cond ids edges =>
+    obtain ⟨capEq, mem, stack⟩ := related
+    cases ws with
+    | mk locals vs wm =>
+      cases vs with
+      | nil => cases stack
+      | cons v tl =>
+        cases stack with
+        | cons hc ht =>
+          cases v with
+          | i32 c =>
+            obtain ⟨q, site, edge, hids⟩ := edges c.toNat
+            obtain ⟨blk, _, hb, hp, _, _⟩ := cert _ q site
+            rw [Cfg.execTerm_switch_nil _ _ _ _ _ _ _ _ _ hc hb hp]
+            obtain ⟨r, lt, hr⟩ := TableDest.forward edge rfl src
+            exact next _ q ⟨locals, tl, wm⟩ r lt site ⟨capEq, mem, hids.symm ▸ ht⟩ hr
+          | _ =>
+            rw [Wasm.ResumesAt.badTable rfl (by intro _ h; cases h) src]
+            simp only [Smir.execTerm, hc, toSmirVal]
+            exact .trap .unreachable
   | @if_ yes no yesBody noBody rest frames cond ids hy hn =>
     obtain ⟨capacity, mem, stack⟩ := related
     cases ws with

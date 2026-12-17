@@ -13,7 +13,8 @@ private def returnsNine (code : Array Wasm.Instr) (bounds : List Nat)
     let initial : Wasm.St := ⟨#[], [], mem⟩
     match Wasm.evalSeq wasmFuel code.toList default initial,
         Smir.execFunc #[compiled] 0 smirFuel [] mem with
-    | .ok ws, .ret [.i32 9] final => decide (ws.stack = [.i32 9] ∧ ws.mem = final)
+    | .ok ws, .ret [.i32 9] final | .ret ws, .ret [.i32 9] final =>
+      decide (ws.stack = [.i32 9] ∧ ws.mem = final)
     | _, _ => false
 
 -- The untaken then arm's pushed value must not leak into the else stack.
@@ -21,6 +22,10 @@ private def returnsNine (code : Array Wasm.Instr) (bounds : List Nat)
 
 -- br 1 jumps out of the outer block, skipping the return in its suffix.
 #guard returnsNine #[.block #[.block #[.br 1], .return_], .i32Const 9] [] 8 8
+
+-- Slot zero exits the inner block; the out-of-range selector exits both.
+#guard returnsNine #[.block #[.block #[.i32Const 0, .brTable #[0] 1], .i32Const 9, .return_]] [] 12 12
+#guard returnsNine #[.block #[.block #[.i32Const 8, .brTable #[0] 1], .return_], .i32Const 9] [] 12 12
 
 private def loopCode : Array Wasm.Instr := #[
   .loop #[.i32Const 0, .i32Load 0, .i32Eqz,
@@ -36,6 +41,16 @@ private def zeroWord : ByteArray := ⟨#[0, 0, 0, 0]⟩
     | _ => false
   | none => false
 #guard returnsNine loopCode [2] 32 14 zeroWord
+
+-- A table edge can leave the if and restart the enclosing loop.
+#guard returnsNine #[
+  .loop #[.i32Const 0, .i32Load 0, .i32Eqz,
+    .if_ #[.i32Const 0, .i32Const 1, .i32Store 0, .i32Const 0, .brTable #[1] 1] #[]],
+  .i32Const 9] [2] 32 14 zeroWord
+
+-- Even an untaken entry must resolve to a valid lexical label.
+#guard (Smir.FromWasm.transFunc [] ⟨[], []⟩
+  ⟨0, #[.block #[.i32Const 1, .brTable #[99] 0]]⟩).isNone
 
 -- Each outer iteration resets the inner flag. The inner loop restarts
 -- once on each entry, and the outer loop also restarts once.

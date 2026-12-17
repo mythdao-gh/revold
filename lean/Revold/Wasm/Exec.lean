@@ -222,7 +222,7 @@ Keeping these callbacks explicit makes fuel monotonicity compositional. -/
   | _+1, .brTable targets default :: _, _, st =>
       match st.stack with
       | .i32 c :: tl =>
-        .br (match targets[c.toNat]? with | some t => t | none => default) { st with stack := tl }
+        .br (targets[c.toNat]?.getD default) { st with stack := tl }
       | _ => .trap .unreachable
   | _+1, .return_ :: _, _, st => .ret st
   | fuel+1, .call f :: rest, mi, st =>

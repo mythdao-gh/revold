@@ -12,6 +12,7 @@
 | Certify emitted blocks | `CompilerSites.lean` | Done | Successful translation establishes the certificate. |
 | Match returns and traps | `ControlCfg.lean` and `CompilerSites.lean` | Done | Target outcomes have source witnesses. |
 | Prove forward preservation | `CompilerSites.lean` | Done | A source exit fixes a sufficient target budget. |
+| Lower branch tables | `FromWasm.lean` | Done | Indexed and default edges have checked destinations. |
 | Lift to translated modules | `CompilerSites.lean` | Done | Function indices select corresponding bodies. |
 | Check Rust arithmetic | `hax/Arithmetic.lean` | Done | Hax connects extracted wrapping arithmetic to SMIR. |
 | Run both interpreters in CI | `CompilerRegression.lean` | Done | Regressions exercise loop restart, joins, and traps. |
@@ -25,7 +26,7 @@ It derives a `Wasm.evalSeq` execution without assuming a simulation or validatin
 ## 3. Still open
 
 - A certified decreasing rank bounds target fuel. Loop declarations alone do not certify such a rank.
-- L0 now resolves and checks indirect calls. Lowering still refuses calls, `br_table`, and value-carrying joins.
+- Both evaluators check indirect calls. Local call agreement is proven; lowering still refuses calls and value-carrying joins.
 - Wasm spec conformance, verified Rust decoder equivalence, and the later IR and circuit stages remain open.
 
 ## Changelog

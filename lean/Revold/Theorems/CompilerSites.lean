@@ -39,6 +39,11 @@ private theorem Ending.extend {s u : Sites} (ext : Extends s u) {q : Site} {term
   | branch branch h => exact .branch branch (ext _ _ h)
   | loop h => exact .loop (ext _ _ h)
   | loopRestart branch h => exact .loopRestart branch (ext _ _ h)
+  | table edges =>
+    apply Ending.table
+    intro i
+    obtain ⟨q, site, edge, ids⟩ := edges i
+    exact ⟨q, ext _ _ site, edge, ids⟩
   | if_ hy hn => exact .if_ (ext _ _ hy) (ext _ _ hn)
 
 private def Done (t : T) (id : BlockId) : Prop := ∃ b, (id, b) ∈ t.done
@@ -334,7 +339,25 @@ private theorem derive (fuel : Nat) (t u : T) (labels : List Label) (code : List
             cases h
             obtain ⟨ld, done⟩ := ledger.close cur opened (Ending.returnExplicit [] frames t.stack)
             exact ⟨s, Extends.refl s, ld, done⟩
-        case brTable => rw [goSeq] at h; contradiction
+        case brTable targets fallback =>
+          obtain ⟨selector, ids, edges, rfl, hp, ht, rfl⟩ := Smir.FromWasm.goSeq_brTable_cases h
+          have ending : Ending s ⟨[.brTable targets fallback], frames, t.stack⟩
+              (Smir.FromWasm.tableTerm selector edges) := by
+            rw [hp]
+            apply Ending.table
+            intro i
+            obtain ⟨selected, member⟩ := Smir.FromWasm.lowerTable_select ht i
+            obtain ⟨lbl, lookup, same, eq⟩ := Smir.FromWasm.tableTarget_spec selected
+            have used : lbl.target ∈ (Smir.FromWasm.closeTable t selector ids edges).branchTargets :=
+              List.mem_append_left _ (eq ▸ member)
+            obtain ⟨code, ks, branch, direct | restart⟩ := agree _ lbl lookup used
+            · rw [eq, same] at direct
+              exact ⟨_, direct, .direct branch, rfl⟩
+            · obtain ⟨body, after, rfl, site⟩ := restart
+              rw [eq, same] at site
+              exact ⟨_, site, .restart branch, rfl⟩
+          obtain ⟨ld, done⟩ := ledger.close cur opened ending
+          exact ⟨s, Extends.refl s, ld.restate rfl rfl rfl, done⟩
         case call => rw [goSeq] at h; contradiction
         case callIndirect => rw [goSeq] at h; contradiction
         case block body =>

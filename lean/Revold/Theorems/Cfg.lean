@@ -3,26 +3,16 @@ Revold Theorems: agreement lemmas for the SMIR block-CFG evaluator
 (`Smir/Run.lean`).
 
 The v1 L0→L1 translation (`FromWasm.goSeq`) emits joins that pass no
-values: every `jmp`/`brIf` carries `args = []`, every joined block has
-`params = []`, and function results are returned via `.ret` of the whole
-stack rather than block parameters. Under those v1 invariants, the
-agreement lemmas below say: dispatching a translated terminator through
-`execTerm` behaves exactly as the terminator specifies — the state either
-carries over untouched (`jmp`/`brIf`-else with empty args at zero-param
-blocks) or traps only when the block table is malformed (which validation
-rejects).
+values: each `jmp`, `brIf`, and `switch` carries empty arguments, and each
+joined block has no parameters. Under the lookup and selector hypotheses
+below, dispatch reaches the selected block with the state unchanged.
 
 These lemmas are the per-construct core the CFG-join preservation theorem
 (the block-level analogue of `Theorems/Memory.transPureM_sound`) composes
 with `transPureM_sound` per block.
 
-v1 simplifications (mirroring Run.lean):
-- `call`/`callIndirect` agreement (callee ran to completion, `mkFrame`
-  resets the frame, `bindDsts` writes results) is deferred until the
-  function-level theorem needs it; the lemmas here cover the non-call
-  terminators.
-- `switch` is not emitted by the v1 translation (`brTable` is refused), so
-  no agreement lemma is needed yet.
+This file covers non-call terminators. Local call agreement lives in
+`Theorems/CallAgreement.lean`.
 -/
 module
 
@@ -255,6 +245,16 @@ public theorem brIfTarget_eq (cond bid elseBid : BlockId) (st : St) (c : UInt32)
     brIfTarget cond bid elseBid st = if c != 0 then bid else elseBid := by
   unfold brIfTarget
   rw [hcond]
+
+/-- The selected switch edge has the same dispatch cost as a jump. -/
+public theorem execTerm_switch_nil (blocks : Array Block) (funcs : Array Func)
+    (selector : ValId) (targets : Array BlockId) (fallback : BlockId) (st : St)
+    (c : UInt32) (blk : Block) (fuel : CfgFuel) (hc : st.env[selector]? = some (.i32 c))
+    (hblk : blocks[targets[c.toNat]?.getD fallback]? = some blk) (hp : blk.params = []) :
+    execTerm blocks funcs (fuel+1) (.switch selector targets fallback []) st =
+      execBlock blocks funcs fuel (targets[c.toNat]?.getD fallback) st := by
+  have hbp := bindParams_nil blocks _ st blk hblk hp
+  simp only [execTerm, hc, hbp]
 
 /-! ## ret agreement -/
 

@@ -129,5 +129,6 @@ visit suffice. A decreasing rank on reachable states bounds the visit
 count; loop declarations alone do not establish such a rank.
 
 These results compare the implemented interpreters, not the WebAssembly
-standard. The translator still refuses calls, `br_table`, and joins that
+standard. The translator lowers `br_table` when all target labels agree
+on the remaining operand IDs. It still refuses calls and joins that
 require block parameters.

@@ -77,7 +77,7 @@ private theorem term_extends (blocks : Array Block) (funcs : Array Func) (f : Na
       cases v with
       | i32 c =>
         dsimp only
-        exact jump (match targets[c.toNat]? with | some b => b | none => fallback) args
+        exact jump (targets[c.toNat]?.getD fallback) args
       | _ => exact Or.inr rfl
   case callIndirect expected table selector args dsts cont contArgs =>
     cases st.env[selector]? with

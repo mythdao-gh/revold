@@ -34,6 +34,10 @@ public inductive Visit where
         match st'.env[cond]? with
         | some (.i32 c) => some (if c != 0 then jump blocks yes ya st' else jump blocks no na st')
         | _ => some (.trap .unreachable)
+      | .switch selector targets fallback args =>
+        match st'.env[selector]? with
+        | some (.i32 c) => some (jump blocks (targets[c.toNat]?.getD fallback) args st')
+        | _ => some (.trap .unreachable)
       | .ret vals => some (.ret (vals.map fun v => st'.env[v]?.getD (.i32 0)) st'.mem)
       | _ => none
 
@@ -93,6 +97,21 @@ public theorem visit_exec (blocks : Array Block) (funcs : Array Func) (bid : Blo
               cases bindParams blocks yes ya st' <;> rfl
             · simp only [hz, jump]
               cases bindParams blocks no na st' <;> rfl
+          | _ => cases h; rfl
+      | switch selector targets fallback args =>
+        rw [ht] at h
+        unfold execTerm
+        dsimp only at h ⊢
+        cases he : st'.env[selector]? with
+        | none => rw [he] at h; cases h; rfl
+        | some w =>
+          rw [he] at h
+          cases w with
+          | i32 c =>
+            cases h
+            unfold jump
+            dsimp only
+            cases bindParams blocks (targets[c.toNat]?.getD fallback) args st' <;> rfl
           | _ => cases h; rfl
       | _ => rw [ht] at h; contradiction
 

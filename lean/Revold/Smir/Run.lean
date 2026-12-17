@@ -149,9 +149,7 @@ termination_by fuel
     | .switch scrut targets default args =>
       match st.env[scrut]? with
       | some (.i32 c) =>
-        let bid := match targets[c.toNat]? with
-          | some b => b
-          | none => default
+        let bid := targets[c.toNat]?.getD default
         match bindParams blocks bid args st with
         | none => .trap .unreachable
         | some st' => execBlock blocks funcs fuel' bid st'

@@ -131,6 +131,36 @@ public theorem ResumesAt.branch {mi : ModuleInst} {n : Nat} {ks frames : List Fr
       rw [evalSeq.eq_def (fuel+1)] at fin
       exact ⟨_, by have := fuelWeight_pos (fuel+1); omega, fin.followBranch target⟩
 
+public theorem ResumesAt.tableBranch {mi : ModuleInst} {targets : Array Nat} {fallback : Nat}
+    {ks tail : List Frame} {code rest : List Instr} {st : St} {out : Res} {rank : Nat}
+    {c : UInt32} {tl : List Value} (stack : st.stack = .i32 c :: tl)
+    (target : branchFrame (targets[c.toNat]?.getD fallback) ks = some (code, tail))
+    (h : ResumesAt mi (.brTable targets fallback :: rest) ks st out rank) :
+    ∃ r < rank, ResumesAt mi code tail { st with stack := tl } out r := by
+  cases h with
+  | run fuel fin =>
+    cases fuel with
+    | zero => rw [evalSeq.eq_def 0] at fin; exact (fin.notTimeout rfl).elim
+    | succ fuel =>
+      rw [evalSeq_brTable_i32 _ _ _ _ _ _ _ _ stack] at fin
+      exact ⟨_, by have := fuelWeight_pos (fuel+1); omega, fin.followBranch target⟩
+
+public theorem ResumesAt.badTable {mi : ModuleInst} {targets : Array Nat} {fallback : Nat}
+    {ks : List Frame} {rest : List Instr} {st : St} {out : Res} {rank : Nat}
+    {v : Value} {tl : List Value} (stack : st.stack = v :: tl) (wrong : ∀ c, v ≠ .i32 c)
+    (run : ResumesAt mi (.brTable targets fallback :: rest) ks st out rank) : out = .trap .unreachable := by
+  cases run with
+  | run fuel fin =>
+    cases fuel with
+    | zero => rw [evalSeq.eq_def 0] at fin; exact (fin.notTimeout rfl).elim
+    | succ fuel =>
+      rw [evalSeq.eq_def (fuel+1) (.brTable targets fallback :: rest) mi st] at fin
+      dsimp only at fin
+      rw [stack] at fin
+      cases v with
+      | i32 c => exact (wrong c rfl).elim
+      | _ => exact fin.trap_eq
+
 public theorem ResumesAt.explicitReturn {mi : ModuleInst} {ks : List Frame} {rest : List Instr}
     {st : St} {out : Res} {rank : Nat}
     (run : ResumesAt mi (.return_ :: rest) ks st out rank) : out = .ret st := by

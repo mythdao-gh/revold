@@ -43,7 +43,7 @@ callee signature against the expected type. A missing table entry and a
 signature mismatch produce distinct traps. Calls bind arguments in fresh
 callee locals and preserve memory changes on return. The runtime model does
 not yet include full module instantiation, declared non-parameter locals, or
-WebAssembly validation. SMIR lowering still refuses calls and `br_table`.
+WebAssembly validation. SMIR lowering still refuses calls.
 
 ## Non-goals at this layer
 

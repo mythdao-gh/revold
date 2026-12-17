@@ -16,8 +16,7 @@ Refusals (documented, by design):
 - Block parameters stay empty. An explicit branch must reach its label
   with the label's original stack IDs. Multiple incoming edges must agree
   on the stack IDs; joins requiring distinct IDs are refused.
-- `brTable`, `call`, `callIndirect`: refused here; they arrive with the
-  muxed lowering (Phase 2).
+- `call`, `callIndirect`: currently refused by this translator.
 - `loop` requires a static trip bound from `boundsSupply` (validation
   rejects unbounded back edges; the bound is an upper bound on iterations).
 -/
@@ -202,6 +201,101 @@ public theorem mergeStacks_member {left right : Option (List ValId)}
   cases left <;> cases right <;> simp only [mergeStacks] at h <;>
     first | (cases h; simp) | (split at h <;> first | contradiction | (cases h; simp))
 
+/-- Resolve an empty-parameter edge only if it preserves the operand IDs. -/
+@[expose] public def tableTarget (labels : List Label) (stack : List ValId) (n : Nat) : Option BlockId := do
+  let label ← labels[n]?
+  if stack = label.stack then some label.target else none
+
+public theorem tableTarget_spec {labels : List Label} {stack : List ValId} {n dst : Nat}
+    (h : tableTarget labels stack n = some dst) :
+    ∃ label, labels[n]? = some label ∧ label.stack = stack ∧ label.target = dst := by
+  unfold tableTarget at h
+  cases hl : labels[n]? with
+  | none => simp [hl] at h
+  | some label =>
+    by_cases he : stack = label.stack
+    · simp [hl, he] at h
+      exact ⟨label, rfl, he.symm, h⟩
+    · simp [hl, he] at h
+
+/-- The table branch uses explicit default and indexed edges. -/
+public structure TableEdges where
+  targets : Array BlockId
+  fallback : BlockId
+
+@[expose] public def lowerTable (labels : List Label) (stack : List ValId)
+    (targets : Array Nat) (fallback : Nat) : Option TableEdges := do
+  let dst ← tableTarget labels stack fallback
+  let lowered ← targets.toList.mapM (tableTarget labels stack)
+  return ⟨lowered.toArray, dst⟩
+
+private theorem indexed_mapM {f : Nat → Option BlockId} {xs : List Nat} {ys : List BlockId}
+    (h : xs.mapM f = some ys) : ys.length = xs.length ∧ ∀ (i : Nat), ys[i]? = (xs[i]?).bind f := by
+  induction xs generalizing ys with
+  | nil => cases h; exact ⟨rfl, fun _ => rfl⟩
+  | cons x xs ih =>
+    rw [List.mapM_cons] at h
+    cases hx : f x with
+    | none => simp [hx] at h
+    | some y =>
+      cases ht : xs.mapM f with
+      | none => simp [hx, ht] at h
+      | some tail =>
+        simp [hx, ht] at h
+        subst ys
+        obtain ⟨len, lookup⟩ := ih ht
+        refine ⟨by simp [len], ?_⟩
+        intro i
+        cases i with
+        | zero => exact hx.symm
+        | succ i => exact lookup i
+
+/-- Every selector chooses the lowering of its source label, including default. -/
+public theorem lowerTable_select {labels : List Label} {stack : List ValId}
+    {targets : Array Nat} {fallback : Nat} {edges : TableEdges}
+    (h : lowerTable labels stack targets fallback = some edges) (i : Nat) :
+    tableTarget labels stack (targets[i]?.getD fallback) = some (edges.targets[i]?.getD edges.fallback) ∧
+      edges.targets[i]?.getD edges.fallback ∈ edges.fallback :: edges.targets.toList := by
+  unfold lowerTable at h
+  cases hd : tableTarget labels stack fallback with
+  | none => simp [hd] at h
+  | some dst =>
+    cases hm : targets.toList.mapM (tableTarget labels stack) with
+    | none => simp [hd, hm] at h
+    | some lowered =>
+      simp [hd, hm] at h
+      subst edges
+      obtain ⟨len, lookup⟩ := indexed_mapM hm
+      have hs := lookup i
+      have srcLook : targets.toList[i]? = targets[i]? := by simp
+      have dstLook : lowered.toArray[i]? = lowered[i]? := by simp
+      rw [srcLook] at hs
+      dsimp only
+      rw [dstLook]
+      cases hi : targets[i]? with
+      | none =>
+        have empty : lowered[i]? = none := by simpa only [hi, Option.bind_none] using hs
+        simpa only [hi, empty, Option.getD_none, List.mem_cons, true_or, and_true] using hd
+      | some n =>
+        have inside : i < targets.size := (Array.getElem_of_getElem? hi).1
+        have room : i < lowered.length := by simpa [len] using inside
+        have someLower := List.getElem?_eq_getElem room
+        rw [someLower, hi] at hs
+        change some lowered[i] = tableTarget labels stack n at hs
+        refine ⟨?_, ?_⟩
+        · simpa only [someLower, Option.getD_some] using hs.symm
+        · rw [someLower]
+          exact List.mem_cons_of_mem _ (List.mem_of_getElem? someLower)
+
+
+@[expose] public def tableTerm (selector : ValId) (edges : TableEdges) : Terminator :=
+  .switch selector edges.targets edges.fallback []
+
+@[expose] public def closeTable (t : T) (selector : ValId) (stack : List ValId)
+    (edges : TableEdges) : T :=
+  ({t with stack := stack, branchTargets := (edges.fallback :: edges.targets.toList) ++ t.branchTargets}).close
+    (tableTerm selector edges)
+
 /-- Translate an instruction sequence.
 
 `labels` is the label stack, innermost first. A `block` label targets its
@@ -285,7 +379,10 @@ left open for the caller's fallthrough. If the sequence ended in a branch,
       match rest with
       | [] => some (t.close (.ret t.stack.reverse))
       | _ => none
-    | .brTable _ _ :: _ => none
+    | .brTable targets fallback :: rest =>
+      match rest, pop t.stack with
+      | [], some (selector, stack) => (lowerTable labels stack targets fallback).map (closeTable t selector stack)
+      | _, _ => none
     | .call _ :: _ => none
     | .callIndirect _ _ :: _ => none
     | instr :: rest =>
@@ -309,6 +406,23 @@ public theorem goSeq_nil (fuel : Nat) (t : T) (labels : List Label) :
 public theorem goSeq_zero (t : T) (labels : List Label) (code : List Wasm.Instr) :
     goSeq 0 t labels code = none := by
   rw [goSeq]
+
+public theorem goSeq_brTable_cases {f : Nat} {t u : T} {labels : List Label}
+    {targets : Array Nat} {fallback : Nat} {rest : List Wasm.Instr}
+    (h : goSeq (f+1) t labels (.brTable targets fallback :: rest) = some u) :
+    ∃ selector stack edges, rest = [] ∧ t.stack = selector :: stack ∧
+      lowerTable labels stack targets fallback = some edges ∧ u = closeTable t selector stack edges := by
+  cases rest with
+  | cons => simp [goSeq] at h
+  | nil =>
+    cases hs : t.stack with
+    | nil => simp [goSeq, hs, pop] at h
+    | cons selector stack =>
+      cases hl : lowerTable labels stack targets fallback with
+      | none => simp [goSeq, hs, pop, hl] at h
+      | some edges =>
+        simp [goSeq, hs, pop, hl] at h
+        exact ⟨selector, stack, edges, rfl, rfl, hl, h.symm⟩
 
 /-! ## Allocation invariants -/
 
@@ -483,7 +597,9 @@ public theorem goSeq_allocation (fuel : Nat) (t u : T) (labels : List Label)
           | nil => rw [goSeq] at h; cases h; exact AllocationLe.refl _
         case call => rw [goSeq] at h; contradiction
         case callIndirect => rw [goSeq] at h; contradiction
-        case brTable => rw [goSeq] at h; contradiction
+        case brTable =>
+          obtain ⟨_, _, _, _, _, _, rfl⟩ := goSeq_brTable_cases h
+          exact AllocationLe.refl _
 
 private def DoneAt (t : T) (id : BlockId) : Prop := id ∈ t.done.map Prod.fst
 
@@ -727,7 +843,10 @@ private theorem goSeq_blockAllocation_aux (fuel : Nat) (t u : T) (labels : List 
             exact ⟨alloc.close openBlock _, close_keeps t _⟩
         case call => rw [goSeq] at h; contradiction
         case callIndirect => rw [goSeq] at h; contradiction
-        case brTable => rw [goSeq] at h; contradiction
+        case brTable =>
+          obtain ⟨v, _, edges, _, _, _, rfl⟩ := goSeq_brTable_cases h
+          have a := alloc.close openBlock (tableTerm v edges)
+          exact ⟨⟨a.unique, a.allocated, a.current, a.fresh⟩, close_keeps t _⟩
 
 /-- A successful translation from an open block preserves block ownership. -/
 public theorem goSeq_blockAllocation (fuel : Nat) (t u : T) (labels : List Label)
@@ -883,7 +1002,11 @@ public theorem goSeq_stackAllocation (fuel : Nat) (t u : T) (labels : List Label
           | nil => rw [goSeq] at h; cases h; exact ⟨valid, fun _ hi => hi⟩
         case call => rw [goSeq] at h; contradiction
         case callIndirect => rw [goSeq] at h; contradiction
-        case brTable => rw [goSeq] at h; contradiction
+        case brTable =>
+          obtain ⟨v, _, _, _, hp, _, rfl⟩ := goSeq_brTable_cases h
+          refine ⟨?_, fun id hm => List.mem_append_right _ hm⟩
+          intro id hm
+          exact valid id (hp ▸ List.mem_cons_of_mem v hm)
 
 /-! ## Block assembly and function/module translation -/
 
