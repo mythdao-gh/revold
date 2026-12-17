@@ -45,7 +45,8 @@ this table honest — a row is `proven` only when its theorem exists and compile
 | Dense-bank channel balance | L2↔L3 | `BankChannel.balance_iff`, `exec_of_balance` | **proven** for two versioned snapshots of one static store; repeated updates and page tables remain open |
 | Wasm→Clean closed i32 addition | L0↔L3 | `ClosedAddition32.compile_spec` | **proven** for a checked two-constant addition lowered through the actual frontend |
 | Rust arithmetic ≡ Lean arithmetic (Hax) | L1 | `hax/Arithmetic.lean` | **proven** for wrapping add/sub/mul at both widths; full evaluator and decoder equivalence open |
-| Witness generator satisfies Completeness | L3 | hax-extracted generator | not started |
+| Wasm→Clean scheduled circuit | L0↔L3 | `CompiledClock.constraints_sound`, `witness_of_source` | **proven** for certified entry and tick circuits at an inferred acyclic budget; general lowering remains open |
+| Witness generator satisfies Completeness | L3 | `CompiledClock.witness_correct` | **proven** for Clean’s interpreter given well-founded wire reads and bound inputs; Hax-extracted Rust generator not started |
 | Backend inheritance (Plonky3, R1CS) | L3→L4 | Clean's existing theorems | inherited |
 
 ## Environment pins (Phase 0)

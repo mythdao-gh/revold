@@ -32,6 +32,29 @@ private theorem infer_even {f : Smir.Func} {fuel : Nat} (h : AcyclicFuel.infer f
     omega
   · contradiction
 
+/-- Every program accepted by the compiler finishes at the inferred tick
+budget. This holds for all arguments and memories, not just a sample run. -/
+public theorem compile_noTimeout {bounds : List Nat} {m : Wasm.Module} {fid : Smir.FuncId}
+    {p : Fmir.Program} {ticks : Nat} (compiled : compile bounds m fid = some (p, ticks))
+    (args : List Smir.Value) (mem : ByteArray) : Fmir.exec p ticks args mem ≠ .timeout := by
+  unfold compile at compiled
+  cases hm : Smir.FromWasm.transModule bounds m with
+  | none => simp [hm] at compiled
+  | some lowered =>
+    cases found : lowered.funcs[fid]? with
+    | none => simp [hm, found] at compiled
+    | some fn =>
+      cases hf : AcyclicFuel.infer fn with
+      | none => simp [hm, found, hf] at compiled
+      | some fuel =>
+        cases hp : Fmir.FromSmir.lower fn with
+        | none => simp [hm, found, hf, hp] at compiled
+        | some program =>
+          simp [hm, found, hf, hp] at compiled
+          obtain ⟨rfl, rfl⟩ := compiled
+          rw [Flatten.lower_exec fn program hp lowered.funcs fid found, infer_even hf]
+          exact AcyclicFuel.infer_sound hf lowered.funcs fid found args mem fuel (Nat.le_refl _)
+
 /-- At the computed tick budget, the compiled dispatcher returns exactly
 what the Wasm evaluator can observe: return values with final memory, or
 an exact trap. This uses the initialized store for the same static module. -/

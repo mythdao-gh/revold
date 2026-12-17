@@ -39,6 +39,15 @@ private def source (op : Wasm.BinOp) : Wasm.Module :=
 #guard (ClosedAddition32.compile (p := p1009) [] (source .sub) 0).isNone
 #guard (ClosedAddition32.compile (p := p1009) [] (source .add) 1).isNone
 
+-- Lower actual Wasm, generate its Clean witness, and decode the output.
+private def compiledSum : Option UInt32 := do
+  let c ← ClosedAddition32.compile (p := p1009) [] (source .add) 0
+  let hint := ProverHint.empty (F p1009)
+  let env := ProverEnvironment.fromArray ((c.main ()).witgen hint) (fun _ _ => #[]) hint
+  return Addition32.decode (eval env.toEnvironment (c.output () 0))
+
+#guard compiledSum == some 1
+
 example : (ClosedAddition32.circuit (p := p1009) 0xffffffff 2).Spec () (U32.fromUInt32 1) := by
   change (U32.fromUInt32 (p := p1009) 1).Normalized ∧
     Addition32.decode (U32.fromUInt32 (p := p1009) 1) = (0xffffffff : UInt32) + 2

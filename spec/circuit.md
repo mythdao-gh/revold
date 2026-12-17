@@ -43,5 +43,12 @@ claims when `4 * capacity < p`. In particular, a read cannot match a
 byte from the other version. This is a single static store, not a general
 read/write memory component.
 
+`CleanLowering.CompiledClock` connects a certified tick and entry circuit
+to an accepted acyclic Wasm translation. Its soundness theorem starts
+from Clean constraints on arbitrary assignments. The converse runs
+Clean’s executable witness interpreter, provided its wire reads are
+well-founded and the inputs are correctly bound. This is a composition
+theorem, not a general tick emitter or a Rust witness proof.
+
 General guarded arm effects, parameter reads in the Wasm frontend, and
 multi-step channel-backed memory remain open.
