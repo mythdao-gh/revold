@@ -81,4 +81,56 @@ private def agreesOnTrap (code : Array Wasm.Instr) (wt : Wasm.Trap) (mt : Smir.T
 #guard (Smir.FromWasm.transFunc [] ⟨[], [.i32]⟩
   ⟨0, #[.i32Const 1, .if_ #[.i32Const 2] #[.i32Const 3]]⟩).isNone
 
+-- A function at index 0 is not callable through an absent table.
+#guard match Wasm.evalSeq 8 [.i32Const 0, .callIndirect 0 0]
+    { funcs := #[⟨0, #[.i32Const 9]⟩], globals := #[], types := #[⟨[], [.i32]⟩] } default with
+  | .trap .undefinedElem => true
+  | _ => false
+
+private def callModule : Wasm.ModuleInst :=
+  { funcs := #[⟨0, #[.i32Const 17]⟩, ⟨1, #[.i32Const 9, .return_, .i32Const 88]⟩]
+    globals := #[]
+    types := #[⟨[], [.i32]⟩, ⟨[], [.i32]⟩, ⟨[], [.i64]⟩]
+    tables := #[#[some 0], #[some 1, none]] }
+
+-- Table 1, slot 0 resolves to function 1. Type indices 0 and 1 have
+-- equal signatures, and an explicit callee return resumes the caller.
+#guard match Wasm.evalSeq 8 [.i32Const 5, .i32Const 0, .callIndirect 0 1, .i32Bin .add] callModule default with
+  | .ok ws => decide (ws.stack = [.i32 14])
+  | _ => false
+
+#guard match Wasm.evalSeq 8 [.i32Const 0, .callIndirect 2 1] callModule default with
+  | .trap .indirectCallTypeMismatch => true
+  | _ => false
+
+#guard match Wasm.evalSeq 8 [.i32Const 1, .callIndirect 0 1] callModule default with
+  | .trap .undefinedElem => true
+  | _ => false
+
+#guard match Wasm.evalSeq 8 [.i32Const 2, .callIndirect 0 1] callModule default with
+  | .trap .undefinedElem => true
+  | _ => false
+
+private def storeCallee : Wasm.ModuleInst :=
+  { funcs := #[⟨0, #[.i32Const 0, .i32Const 9, .i32Store 0, .return_]⟩]
+    globals := #[]
+    types := #[⟨[.i32, .i64], []⟩] }
+
+-- The callee takes only its arguments. Its store persists, and the caller
+-- keeps its locals and the operand below the arguments.
+#guard match Wasm.evalSeq 12 [.call 0, .i32Const 0, .i32Load 0]
+    storeCallee ⟨#[.i64 27], [.i64 8, .i32 6, .i32 3], zeroWord⟩ with
+  | .ok ws => decide (ws.stack = [.i32 9, .i32 3] ∧ ws.locals = #[.i64 27])
+  | _ => false
+
+#guard match Wasm.evalSeq 12 [.call 0]
+    storeCallee ⟨#[], [.i32 8, .i64 6], zeroWord⟩ with
+  | .trap .unreachable => true
+  | _ => false
+
+-- br_table consumes the selector, leaving the values below it intact.
+#guard match Wasm.evalSeq 8 [.block #[.i32Const 9, .i32Const 0, .brTable #[0] 0]] default default with
+  | .ok ws => decide (ws.stack = [.i32 9])
+  | _ => false
+
 end Revold.Theorems.CompilerRegression

@@ -10,12 +10,36 @@ namespace Revold.Wasm
 but cannot change an already finished outcome (including a branch). -/
 private def Extends (old new : Res) : Prop := old = .timeout ∨ old = new
 
-private theorem Extends.thenDo {a b : Res} (h : Extends a b)
+private theorem Extends.onCall {a b : Res} (h : Extends a b)
+    (ty : FuncType) (caller : St) (below : List Value)
     (old new : St → Res) (k : ∀ st, Extends (old st) (new st)) :
-    Extends (a.onOk old) (b.onOk new) := by
+    Extends (a.onCall ty caller below old) (b.onCall ty caller below new) := by
   rcases h with rfl | rfl
   · exact Or.inl rfl
-  · cases a <;> first | exact k _ | exact Or.inr rfl
+  · cases a with
+    | br n st =>
+      cases n with
+      | zero => simp only [Res.onCall]; split; exact k _; exact Or.inr rfl
+      | succ => exact Or.inr rfl
+    | ok st | ret st => simp only [Res.onCall]; split; exact k _; exact Or.inr rfl
+    | _ => exact Or.inr rfl
+
+private theorem Extends.invoke (callee : Except Trap (Func × FuncType)) (caller : St)
+    (oldBody newBody : List Instr → St → Res) (oldNext newNext : St → Res)
+    (body : ∀ code st, Extends (oldBody code st) (newBody code st))
+    (next : ∀ st, Extends (oldNext st) (newNext st)) :
+    Extends (invoke callee caller oldBody oldNext) (invoke callee caller newBody newNext) := by
+  cases callee with
+  | error => exact Or.inr rfl
+  | ok pair =>
+    obtain ⟨fn, ty⟩ := pair
+    unfold Revold.Wasm.invoke
+    dsimp only
+    cases prepareCall ty caller with
+    | none => exact Or.inr rfl
+    | some pair =>
+      obtain ⟨entry, below⟩ := pair
+      exact (body fn.body.toList entry).onCall ty caller below oldNext newNext next
 
 private theorem Extends.label {a b : Res} (h : Extends a b)
     (normalOld normalNew branchOld branchNew : St → Res)
@@ -70,29 +94,17 @@ private theorem evalSeq_succ_extends (mi : ModuleInst) (fuel : Nat) (code : List
         case call id =>
           rw [evalSeq.eq_def (f+1), evalSeq.eq_def (f+1+1)]
           dsimp only
-          cases mi.funcs[id]? with
-          | none => exact Or.inr rfl
-          | some fn =>
-            exact Extends.thenDo (ih fn.body.toList ws)
-              (fun st => evalSeq f rest mi { st with locals := ws.locals })
-              (fun st => evalSeq (f+1) rest mi { st with locals := ws.locals })
-              (fun st => ih rest { st with locals := ws.locals })
-        case callIndirect =>
+          exact Extends.invoke (mi.resolveFunc id) ws _ _ _ _ ih (ih rest)
+        case callIndirect typeIdx tableIdx =>
           rw [evalSeq.eq_def (f+1), evalSeq.eq_def (f+1+1)]
           dsimp only
           cases ws.stack with
           | nil => exact Or.inr rfl
           | cons v vs =>
             cases v with
-            | i32 fid =>
-              dsimp only
-              cases mi.funcs[fid.toNat]? with
-              | none => exact Or.inr rfl
-              | some fn =>
-                exact Extends.thenDo (ih fn.body.toList { ws with stack := vs })
-                  (fun st => evalSeq f rest mi { st with locals := ws.locals })
-                  (fun st => evalSeq (f+1) rest mi { st with locals := ws.locals })
-                  (fun st => ih rest { st with locals := ws.locals })
+            | i32 slot =>
+              exact Extends.invoke (mi.resolveIndirect typeIdx tableIdx slot.toNat)
+                { ws with stack := vs } _ _ _ _ ih (ih rest)
             | _ => exact Or.inr rfl
 
 /-- A non-timeout source execution has the same result at any larger fuel. -/

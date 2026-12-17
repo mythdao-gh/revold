@@ -36,6 +36,15 @@ point and SIMD**. Everything else is in scope, including:
   the store (see PLAN.md §6.4: the volar storage model survives unchanged
   through SMIR/FMIR; interpretation happens at L3).
 
+### Implemented call semantics
+
+`Wasm.evalSeq` resolves `call_indirect` in `ModuleInst.tables` and checks the
+callee signature against the expected type. A missing table entry and a
+signature mismatch produce distinct traps. Calls bind arguments in fresh
+callee locals and preserve memory changes on return. The runtime model does
+not yet include full module instantiation, declared non-parameter locals, or
+WebAssembly validation. SMIR lowering still refuses calls and `br_table`.
+
 ## Non-goals at this layer
 
 - Binary decode robustness: waffle (untrusted path) decodes; differential

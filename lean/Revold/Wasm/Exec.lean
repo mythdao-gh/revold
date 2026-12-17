@@ -6,11 +6,10 @@ artifact of the interpreter (guaranteeing termination of `evalSeq` as a Lean
 function); real program termination is a property of validated programs.
 
 v1 simplifications (documented for the SMIR design review):
-- `call` shares the operand stack between caller and callee and restores the
-  caller's locals afterwards; per-frame locals with parameter passing arrive
-  with the SMIR layer, where the calling convention is fixed once.
-- `callIndirect` pops the table index and dispatches directly; the type check
-  is a validation property (proved at validation), not an execution check.
+- Calls bind parameters to callee locals and start with an empty callee
+  operand stack. Return restores the caller frame and keeps the new memory.
+- `callIndirect` pops a selector, resolves a nullable table slot, and compares
+  the callee signature with the declared expected signature.
 - `brTable` selects on the popped index's value without bounds wraparound.
 - `br`/`brTable`/`return_` carry the whole interpreter state, not a payload
   slice; label arities are a validation property.
@@ -154,14 +153,54 @@ divisor, signed-division overflow, and invalid operand types. -/
   | .trap t => .trap t
   | .timeout => .timeout
 
-/-- Resume normal execution, propagating other outcomes. -/
-@[expose] public def Res.onOk (r : Res) (next : St → Res) : Res :=
+/-- The function index must point to a function with a declared type. -/
+@[expose] public def ModuleInst.resolveFunc (mi : ModuleInst) (fid : Nat) :
+    Except Trap (Func × FuncType) := do
+  let some fn := mi.funcs[fid]? | throw .undefinedElem
+  let some ty := mi.types[fn.typeIdx]? | throw .unreachable
+  return (fn, ty)
+
+/-- Resolve a nullable table entry and compare signatures, not type indices. -/
+@[expose] public def ModuleInst.resolveIndirect (mi : ModuleInst) (typeIdx tableIdx slot : Nat) :
+    Except Trap (Func × FuncType) := do
+  let some expected := mi.types[typeIdx]? | throw .unreachable
+  let some table := mi.tables[tableIdx]? | throw .undefinedElem
+  let some (some fid) := table[slot]? | throw .undefinedElem
+  let (fn, actual) ← mi.resolveFunc fid
+  if actual = expected then return (fn, actual) else throw .indirectCallTypeMismatch
+
+/-- Pop arguments in stack order and bind them to callee locals in declaration
+order. The callee starts with an empty operand stack and the caller's memory. -/
+@[expose] public def prepareCall (ty : FuncType) (caller : St) : Option (St × List Value) :=
+  let args := (caller.stack.take ty.params.length).reverse
+  if args.map Value.typeOf = ty.params then
+    some (⟨args.toArray, [], caller.mem⟩, caller.stack.drop ty.params.length)
+  else none
+
+/-- Function fallthrough, explicit return, and a branch to the implicit
+function label all return the declared results to the caller. -/
+@[expose] public def Res.onCall (r : Res) (ty : FuncType) (caller : St)
+    (below : List Value) (next : St → Res) : Res :=
   match r with
-  | .ok st => next st
-  | .br n st => .br n st
-  | .ret st => .ret st
+  | .ok st | .ret st | .br 0 st =>
+    let results := st.stack.take ty.results.length
+    if results.reverse.map Value.typeOf = ty.results then
+      next { caller with stack := results ++ below, mem := st.mem }
+    else .trap .unreachable
+  | .br (_ + 1) _ => .trap .unreachable
   | .trap t => .trap t
   | .timeout => .timeout
+
+/-- Dispatch a resolved call with independent body and continuation evaluators.
+Keeping these callbacks explicit makes fuel monotonicity compositional. -/
+@[expose] public def invoke (callee : Except Trap (Func × FuncType)) (caller : St)
+    (body : List Instr → St → Res) (next : St → Res) : Res :=
+  match callee with
+  | .error t => .trap t
+  | .ok (fn, ty) =>
+    match prepareCall ty caller with
+    | none => .trap .unreachable
+    | some (entry, below) => (body fn.body.toList entry).onCall ty caller below next
 
 /-- Evaluate an instruction sequence. Exhaustion mid-sequence yields
 `.timeout`. -/
@@ -182,24 +221,17 @@ divisor, signed-division overflow, and invalid operand types. -/
   | _+1, .br k :: _, _, st => .br k st
   | _+1, .brTable targets default :: _, _, st =>
       match st.stack with
-      | .i32 c :: _ =>
-        .br (match targets[c.toNat]? with | some t => t | none => default) st
+      | .i32 c :: tl =>
+        .br (match targets[c.toNat]? with | some t => t | none => default) { st with stack := tl }
       | _ => .trap .unreachable
   | _+1, .return_ :: _, _, st => .ret st
   | fuel+1, .call f :: rest, mi, st =>
-      match mi.funcs[f]? with
-      | none => .trap .undefinedElem
-      | some fn =>
-        (evalSeq fuel fn.body.toList mi st).onOk
-          (fun st' => evalSeq fuel rest mi { st' with locals := st.locals })
-  | fuel+1, .callIndirect _typeIdx _tableIdx :: rest, mi, st =>
+      invoke (mi.resolveFunc f) st (fun code => evalSeq fuel code mi) (evalSeq fuel rest mi)
+  | fuel+1, .callIndirect typeIdx tableIdx :: rest, mi, st =>
       match st.stack with
-      | .i32 f :: tl =>
-        match mi.funcs[f.toNat]? with
-        | none => .trap .undefinedElem
-        | some fn =>
-          (evalSeq fuel fn.body.toList mi { st with stack := tl }).onOk
-            (fun st' => evalSeq fuel rest mi { st' with locals := st.locals })
+      | .i32 slot :: tl =>
+        invoke (mi.resolveIndirect typeIdx tableIdx slot.toNat) { st with stack := tl }
+          (fun code => evalSeq fuel code mi) (evalSeq fuel rest mi)
       | _ => .trap .unreachable
   | fuel+1, instr :: rest, mi, st =>
       match stepLinear st instr with

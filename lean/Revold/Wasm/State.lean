@@ -23,6 +23,7 @@ public inductive Trap where
   | unreachable
   | outOfBounds
   | undefinedElem
+  | indirectCallTypeMismatch
   | callStackExhausted
 deriving DecidableEq, Repr
 
@@ -47,11 +48,13 @@ public inductive Res where
   | ret (st : St)
 deriving Repr
 
-/-- Module instance as seen by the evaluator. Function instances come from
-`Revold.Wasm.Func` (static functions; v1 has no extra runtime state). -/
+/-- Runtime function and type indices plus nullable table slots. A table
+slot contains a function index, which need not equal the slot index. -/
 public structure ModuleInst where
   funcs : Array Func
   globals : Array Value
+  types : Array FuncType := #[]
+  tables : Array (Array (Option Nat)) := #[]
 deriving Inhabited
 
 end Revold.Wasm

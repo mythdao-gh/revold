@@ -1,16 +1,19 @@
-# Wasm→SMIR backward completeness
+# Wasm→SMIR interpreter equivalence
 
 2026-12-16 · v1 · Baseline: `ec7ff26` (conditional CFG reachability)
 
 ## 1. Headline
 
-**Lean proves backward completeness for every function the current translator accepts.**
+**Lean proves both directions of interpreter equivalence for the current accepted fragment.**
 
 | Change | Where | State | What it means |
 |---|---|---|---|
 | Replay structured labels | `WasmControl.lean` | Done | A branch can exit nested blocks or restart a loop. |
 | Certify emitted blocks | `CompilerSites.lean` | Done | Successful translation establishes the certificate. |
 | Match returns and traps | `ControlCfg.lean` and `CompilerSites.lean` | Done | Target outcomes have source witnesses. |
+| Prove forward preservation | `CompilerSites.lean` | Done | A source exit fixes a sufficient target budget. |
+| Lift to translated modules | `CompilerSites.lean` | Done | Function indices select corresponding bodies. |
+| Check Rust arithmetic | `hax/Arithmetic.lean` | Done | Hax connects extracted wrapping arithmetic to SMIR. |
 | Run both interpreters in CI | `CompilerRegression.lean` | Done | Regressions exercise loop restart, joins, and traps. |
 
 ## 2. What it means
@@ -21,10 +24,10 @@ It derives a `Wasm.evalSeq` execution without assuming a simulation or validatin
 
 ## 3. Still open
 
-- The forward direction and a validated fuel bound are separate from backward completeness.
-- The translator still refuses calls, `br_table`, and joins that require block parameters.
-- Wasm spec conformance, Rust/Hax equivalence, and the later IR and circuit stages remain open.
+- A certified decreasing rank bounds target fuel. Loop declarations alone do not certify such a rank.
+- L0 now resolves and checks indirect calls. Lowering still refuses calls, `br_table`, and value-carrying joins.
+- Wasm spec conformance, verified Rust decoder equivalence, and the later IR and circuit stages remain open.
 
 ## Changelog
 
-- 2026-12-16: Summarize commits `6750044`, `4afc161`, and `038c4e0`.
+- 2026-12-16: Summarize backward completeness, then add forward preservation, module equivalence, and fuel accounting.
