@@ -1,4 +1,5 @@
 import Revold.Circuit.ClosedAddition32
+import Revold.Circuit.Branch32
 
 set_option autoImplicit false
 
@@ -41,5 +42,20 @@ example : (ClosedAddition32.circuit (p := p1009) 0xffffffff 2).Spec () (U32.from
   refine ⟨U32.fromUInt32_normalized 1, ?_⟩
   rw [Addition32.decode_encode]
   rfl
+
+#guard (Branch32.lower (p := p1009) (Branch32.program 17 9)).isSome
+#guard (Branch32.lower (p := p1009) (Branch32.program 17 9 |>.arms.set! 0
+  ⟨[], #[], .branch 0 2 [] 1 []⟩ |> fun arms => { Branch32.program 17 9 with arms })).isNone
+
+example : (Branch32.select (p := p1009) 17 9).Spec (U32.fromUInt32 0) (U32.fromUInt32 9) := by
+  change U32.fromUInt32 (p := p1009) 9 = U32.fromUInt32
+    (if Addition32.decode (U32.fromUInt32 (p := p1009) 0) = 0 then 9 else 17)
+  rw [Addition32.decode_encode, ite_eq_left (show (0 : UInt32) = 0 from rfl)]
+
+-- A selector with its low byte zero must still select the nonzero arm.
+example : (Branch32.select (p := p1009) 17 9).Spec (U32.fromUInt32 256) (U32.fromUInt32 17) := by
+  change U32.fromUInt32 (p := p1009) 17 = U32.fromUInt32
+    (if Addition32.decode (U32.fromUInt32 (p := p1009) 256) = 0 then 9 else 17)
+  rw [Addition32.decode_encode, ite_eq_right (by decide : (256 : UInt32) ≠ 0)]
 
 end Revold.CleanLowering.Regression

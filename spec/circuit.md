@@ -15,6 +15,10 @@ return`. The resulting `FormalCircuit` has no runtime inputs: both operands
 are fixed by the program. `compile_spec` connects its normalized output to
 the implemented Wasm evaluator with the module’s initial memory unchanged.
 
-This is not general Wasm-to-Clean compilation. The Wasm frontend does not
-yet lower parameter reads. Guarded execution and memory constraints remain
-open.
+`CleanLowering.Branch32.lower` accepts an FMIR branch on a normalized i32
+input with two constant-return arms. One constrained zero test over all four
+limbs selects the output word. The returned circuit is sound and complete
+for this FMIR shape and leaves memory unchanged.
+
+General guarded transitions, parameter reads in the Wasm frontend, and
+memory constraints remain open.

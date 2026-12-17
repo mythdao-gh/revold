@@ -45,3 +45,4 @@ public import Revold.Theorems.Countdown
 public import Revold.Theorems.ScheduledPipeline
 public import Revold.Circuit.Addition32
 public import Revold.Circuit.ClosedAddition32
+public import Revold.Circuit.Branch32
