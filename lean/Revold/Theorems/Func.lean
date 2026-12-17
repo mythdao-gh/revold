@@ -29,7 +29,7 @@ open Revold.Theorems.Block (block_preserve)
 
 /-- The entry environment a function call starts with: `nVals` zero
 slots with the arguments written into slots `0 ..< args.length`. -/
-public def entryEnv (f : Func) (args : List Value) : Array Value :=
+@[expose] public def entryEnv (f : Func) (args : List Value) : Array Value :=
   (List.range args.length).foldl (fun e i => e.set! i args[i]!)
     (List.replicate f.nVals (.i32 0) |>.toArray)
 

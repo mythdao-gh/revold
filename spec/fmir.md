@@ -1,0 +1,36 @@
+# FMIR — Flattened Module IR
+
+The current Lean implementation represents one call-free dispatcher per
+function. Each tick enters one arm, runs its body, and dispatches its transfer.
+
+## Program and state
+
+A program contains an entry arm index, a slot count, and an array of arms.
+Each arm contains typed parameter destinations, SMIR instructions, and a
+transfer. The machine state is the current arm index, value slots, and memory.
+Slot initialization matches [SMIR](smir.md): zero-fill with i32 zero, then
+copy argument values into the initial slots.
+
+## Tick
+
+Only the indexed arm executes. A missing arm or invalid branch selector traps.
+A conditional requires an i32 selector: nonzero selects the first edge. A
+switch uses the unsigned selector as an index and takes the default when it
+is out of range. An edge binds arguments to destination slots in parallel,
+using the same checks as SMIR. Return and trap stop execution immediately.
+Zero remaining ticks produces timeout, distinct from a trap.
+
+FMIR does not allocate circuit memory or translate storage operations into
+constraints. The current implementation shares SMIR instruction and storage
+semantics rather than defining a second interpreter for those operations.
+
+## Lowering contract
+
+A successful `Fmir.FromSmir.lower` preserves block indices, parameter slots,
+and instruction bodies. It refuses all call terminators, even unreachable
+ones. `Flatten.lower_exec` proves exact execution equality with SMIR at two
+fuel units per FMIR tick, including timeout, trap kind, and returned values
+with final memory. The theorem does not justify a termination bound.
+
+Call elimination, concrete-loop unrolling, and the Clean encoding of guarded
+state transitions are separate work.

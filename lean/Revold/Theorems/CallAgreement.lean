@@ -284,7 +284,7 @@ public theorem bindParams_agree (blocks : Array Smir.Block) (bid : Smir.BlockId)
     bindDsts_agree st (blk.params.map Prod.fst) surviving values below len unique room fresh stack
   refine ⟨next, ?_, memory, live⟩
   have typed := (argument_types values).trans types
-  simp [Smir.bindParams, found, mapM_lookup _ _ _ inputs, typed, unique, written]
+  simp [Smir.bindParams, Smir.bindArgs, found, mapM_lookup _ _ _ inputs, typed, unique, written]
 
 /-- Resume the two callers after a successful callee return. The SMIR
 continuation sees the same memory and stack values as the Wasm suffix. -/

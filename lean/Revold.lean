@@ -7,8 +7,8 @@ preservation theorem):
 - L0 `Revold.Wasm`  — trusted WebAssembly core-subset semantics
 - L1 `Revold.Smir`  — Shared Module IR: typed SSA, blocks-with-parameters,
   calls-with-continuations, bounded back edges
-- L2 `Revold.Fmir`  — Flattened Module IR (planned): no calls, loops unrolled
-  or muxed
+- L2 `Revold.Fmir`  — Flattened Module IR: a call-free dispatcher; call
+  elimination and checked loop lowering remain open
 - L3 `Revold.Circuit` — Clean circuit lowering (planned)
 -/
 module
@@ -36,3 +36,4 @@ public import Revold.Theorems.TargetFuel
 public import Revold.Theorems.AcyclicFuel
 public import Revold.Theorems.SmirFuel
 public import Revold.Theorems.CallAgreement
+public import Revold.Theorems.Flatten

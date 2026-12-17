@@ -1,5 +1,6 @@
 import Revold.Theorems.CompilerSites
 import Revold.Theorems.AcyclicFuel
+import Revold.Theorems.Flatten
 
 set_option autoImplicit false
 
@@ -285,5 +286,34 @@ private def trapsAtEdge (params : List (Smir.ValId × Smir.Ty)) (args : List Smi
 #guard trapsAtEdge [(1, .i32), (0, .i64)] [1, 0]
 #guard trapsAtEdge [(1, .i32), (1, .i64)] [0, 1]
 #guard trapsAtEdge [(1, .i32), (3, .i64)] [0, 1]
+
+-- The first arm divides by zero; the second arm writes and returns 9.
+-- An untaken arm cannot trap or update the selected arm's memory.
+private def flattenBranch (selector : UInt32) : Option Fmir.Program := do
+  let f ← Smir.FromWasm.transFunc [] ⟨[], [.i32]⟩ ⟨0, #[.i32Const selector,
+    .if_ #[.i32Const 1, .i32Const 0, .i32Bin .divU, .return_]
+         #[.i32Const 0, .i32Const 9, .i32Store 0, .i32Const 9, .return_]]⟩
+  Fmir.FromSmir.lower f
+
+#guard match flattenBranch 0 with
+  | some p => match Fmir.exec p 2 [] zeroWord with
+    | .ret [.i32 9] mem => mem.data == #[9, 0, 0, 0]
+    | _ => false
+  | none => false
+
+#guard match flattenBranch 1 with
+  | some p => match Fmir.exec p 2 [] zeroWord with
+    | .trap .divByZero => true
+    | _ => false
+  | none => false
+
+#guard match flattenBranch 0 with
+  | some p => match Fmir.exec p 1 [] zeroWord with
+    | .timeout => true
+    | _ => false
+  | none => false
+
+#guard (Fmir.FromSmir.lower smirCaller).isNone
+#guard (Fmir.FromSmir.lower (smirIndirect ⟨[], [.i32]⟩ 0)).isNone
 
 end Revold.Theorems.CompilerRegression

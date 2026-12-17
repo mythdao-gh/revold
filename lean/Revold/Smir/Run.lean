@@ -54,14 +54,18 @@ its declared size, with arguments in the first slots. -/
 
 /-- Read every argument before writing any parameter slot. Reject missing
 arguments, wrong types, and duplicate or out-of-bounds destinations. -/
+@[expose] public def bindArgs (params : List (ValId × Ty)) (args : List ValId)
+    (st : St) : Option St := do
+  let vals ← args.mapM fun id => st.env[id]?
+  let dsts := params.map Prod.fst
+  if vals.map Value.ty = params.map Prod.snd ∧ dsts.Nodup then
+    bindDsts st dsts vals
+  else none
+
 @[expose] public def bindParams (blocks : Array Block) (bid : BlockId) (args : List ValId)
     (st : St) : Option St := do
   let blk ← blocks[bid]?
-  let vals ← args.mapM fun id => st.env[id]?
-  let dsts := blk.params.map Prod.fst
-  if vals.map Value.ty = blk.params.map Prod.snd ∧ dsts.Nodup then
-    bindDsts st dsts vals
-  else none
+  bindArgs blk.params args st
 
 
 /-- Execution budget for the CFG walker: one unit each for block entry and

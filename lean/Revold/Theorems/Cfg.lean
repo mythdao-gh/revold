@@ -159,7 +159,7 @@ public theorem execBlock_compose (blocks : Array Block) (funcs : Array Func)
 public theorem bindParams_nil (blocks : Array Block) (bid : BlockId) (st : St)
     (blk : Block) (hblock : blocks[bid]? = some blk) (hp : blk.params = []) :
     bindParams blocks bid [] st = some st := by
-  simp [bindParams, bindDsts, hblock, hp]
+  simp [bindParams, bindArgs, bindDsts, hblock, hp]
 
 /-- Binding no parameters at a block is deterministic: it succeeds iff the
 block exists and has no parameters. -/
@@ -171,7 +171,7 @@ public theorem bindParams_nil_eq (blocks : Array Block) (bid : BlockId) (st : St
   | some blk =>
     cases hp : blk.params with
     | nil => exact Or.inl (h.symm.trans (bindParams_nil blocks bid st blk hb hp))
-    | cons p ps => exact Or.inr (by simpa [bindParams, hb, hp] using h.symm)
+    | cons p ps => exact Or.inr (by simpa [bindParams, bindArgs, hb, hp] using h.symm)
 
 /-! ## Terminator agreement -/
 
