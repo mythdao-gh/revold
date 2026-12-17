@@ -146,6 +146,33 @@ public theorem witgen_preserves_input {α : Type} (c : Circuit F α) (vars : Var
     eval (ProverEnvironment.fromArray (c.witgen hint init) (fun _ _ => #[]) hint).toEnvironment vars = input :=
   (reads _ _ (witgen_agreesBelow c hint init)).trans bound
 
+/-- A contiguous input layout reads only its allocated seed wires. -/
+public theorem input_reads (offset limit : Nat) (fits : offset + size Input ≤ limit) :
+    ProverEnvironment.OnlyAccessedBelow limit
+      (fun env : ProverEnvironment F =>
+        (eval env.toEnvironment (varFromOffset Input offset : Var Input F) : Input F)) := by
+  intro env other agree
+  dsimp only
+  rw [ProvableType.eval_varFromOffset, ProvableType.eval_varFromOffset]
+  apply congrArg (fromElements (M := Input))
+  apply Vector.ext
+  intro i hi
+  simp only [Vector.getElem_mapRange]
+  exact agree (offset + i) (by omega)
+
+/-- Seed the witness interpreter with a complete, typed input at offset zero. -/
+public theorem input_seed (input : Input F) (hint : ProverHint F) :
+    eval (ProverEnvironment.fromArray (toElements input).toArray (fun _ _ => #[]) hint).toEnvironment
+      (varFromOffset Input 0 : Var Input F) = input := by
+  rw [ProvableType.eval_varFromOffset]
+  refine Eq.trans ?_ (ProvableType.fromElements_toElements input)
+  apply congrArg (fromElements (M := Input))
+  apply Vector.ext
+  intro i hi
+  have inside : i < (toElements input).toArray.size := by simpa using hi
+  simp only [Vector.getElem_mapRange, ProverEnvironment.fromArray, Nat.zero_add,
+    Array.getElem?_eq_getElem inside, Option.getD_some, Vector.getElem_toArray]
+
 /-- Run Clean's executable witness interpreter for a circuit whose witness
 programs read only earlier wires. Its output satisfies the actual Clean
 constraints and the circuit specification. This says nothing about a Rust
@@ -173,6 +200,30 @@ public theorem witness_correct (c : FormalCircuit F Input Row)
     Circuit.can_replace_completeness_and_guarantees consistent localWits complete
   exact ⟨constraints, (c.soundness offset env.toEnvironment vars input bound valid
     (Circuit.can_replace_soundness constraints guarantees)).1⟩
+
+/-- Run the executable interpreter with the typed input packed in the seed.
+The caller need not prove a separate input binding or wire-range condition. -/
+@[expose] public def witgenInput (c : FormalCircuit F Input Row) (hint : ProverHint F)
+    (input : Input F) : ProverEnvironment F :=
+  ProverEnvironment.fromArray ((c.main (varFromOffset Input 0)).witgen hint (toElements input).toArray)
+    (fun _ _ => #[]) hint
+
+public theorem witgenInput_correct (c : FormalCircuit F Input Row) (hint : ProverHint F)
+    (input : Input F)
+    (computableWits : (c.main (varFromOffset Input 0)).ComputableWitnesses (size Input))
+    (valid : c.Assumptions input) :
+    let vars : Var Input F := varFromOffset Input 0
+    let env := (witgenInput c hint input).toEnvironment
+    eval env vars = input ∧ ((c.main vars).operations (size Input)).ConstraintsHold env ∧
+      c.Spec input (eval env (c.output vars (size Input))) := by
+  let vars : Var Input F := varFromOffset Input 0
+  let init := (toElements input).toArray
+  have len : init.size = size Input := Vector.size_toArray _
+  have reads := input_reads (F := F) (Input := Input) 0 init.size (by rw [len, Nat.zero_add])
+  have bound := witgen_preserves_input (c.main vars) vars input hint init reads (input_seed input hint)
+  have wits : (c.main vars).ComputableWitnesses init.size := len.symm ▸ computableWits
+  have correct := witness_correct c vars input hint init wits valid bound
+  exact ⟨bound, len ▸ correct⟩
 
 /-- At any matching source exit, the generated witness satisfies the
 constraints and decodes to the same exact return or trap. -/

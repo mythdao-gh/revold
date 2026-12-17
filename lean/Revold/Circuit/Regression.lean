@@ -288,10 +288,12 @@ private def prefixResult : Option (Nat × Nat × Array UInt8 × UInt8) := do
 
 private def guardedBank (guard : UInt32) : Option (Array UInt8) := do
   let c ← GuardedStore.lower (p := p1009) 6 (GuardedStore.program 1)
-  let input := (ProvableType.const (M := U32) (U32.fromUInt32 guard), channelBank, channelWord)
+  let input : GuardedStore.Ports 6 (F p1009) :=
+    (U32.fromUInt32 guard, #v[9, 8, 7, 6, 5, 4], U32.fromUInt32 0x12345678)
   let hint := ProverHint.empty (F p1009)
-  let env := ProverEnvironment.fromArray ((c.main input).witgen hint) (fun _ _ => #[]) hint
-  return (DenseBank.decode (eval env.toEnvironment (c.output input 0))).data
+  let env := CompiledClock.witgenInput c hint input
+  let vars : Var (GuardedStore.Ports 6) (F p1009) := varFromOffset (GuardedStore.Ports 6) 0
+  return (DenseBank.decode (eval env.toEnvironment (c.output vars (size (GuardedStore.Ports 6))))).data
 
 #guard guardedBank 0 == some #[9, 8, 7, 6, 5, 4]
 #guard guardedBank 256 == some #[9, 0x78, 0x56, 0x34, 0x12, 4]

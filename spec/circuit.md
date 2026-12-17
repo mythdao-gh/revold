@@ -84,9 +84,10 @@ whole Wasm memory, including data segments outside that prefix.
 to an accepted Wasm translation. The budget may be inferred for an acyclic
 program or supplied by a state-rank certificate for admitted inputs.
 Soundness starts from Clean constraints on arbitrary assignments. The
-converse runs Clean’s witness interpreter with well-founded wire reads and
-correctly bound inputs. This does not supply a general tick emitter or a Rust
-witness proof.
+converse runs Clean’s witness interpreter. `witgenInput_correct` packs
+typed inputs into seed wires and proves that witness generation preserves
+them. The caller still supplies the circuit’s witness dependency proof.
+This does not supply a general tick emitter or a Rust witness proof.
 
 General guarded arm effects, parameter reads in the Wasm frontend,
 runtime memory addresses, page tables, and wiring storage into the
