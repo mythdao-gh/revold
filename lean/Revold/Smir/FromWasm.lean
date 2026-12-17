@@ -952,14 +952,14 @@ public theorem assemble_lookup (done : List (Nat × Block)) (blocks : Array Bloc
   · contradiction
 
 /-- Map a Wasm value type to an SMIR type. -/
-public def transTy : Wasm.ValType → Ty
+@[expose] public def transTy : Wasm.ValType → Ty
   | .i32 => .i32
   | .i64 => .i64
   | .funcref => .funcref
   | .externref => .externref
 
 /-- Translate a function type. -/
-public def transFuncTy (ft : Wasm.FuncType) : FuncType :=
+@[expose] public def transFuncTy (ft : Wasm.FuncType) : FuncType :=
   { params := ft.params.map transTy, results := ft.results.map transTy }
 
 /-- Translate a global's constant value. -/
@@ -1010,6 +1010,18 @@ public theorem transFunc_layout (bounds : List Nat) (ft : Wasm.FuncType)
         ⟨List.nodup_nil, by simp, Nat.zero_lt_succ _, by simp⟩
       have halloc := goSeq_blockAllocation _ _ _ _ _ emitted initial rfl
       exact ⟨t, emitted, rfl, rfl, assembled, (halloc.closeIfOpen _).unique⟩
+
+/-- Translation preserves the declared function signature. -/
+public theorem transFunc_signature (bounds : List Nat) (ft : Wasm.FuncType)
+    (wf : Wasm.Func) (fn : Func) (h : transFunc bounds ft wf = some fn) :
+    fn.signature = transFuncTy ft := by
+  unfold transFunc at h
+  split at h
+  · contradiction
+  · dsimp only at h
+    split at h
+    · contradiction
+    · cases h; rfl
 
 /-- A refusal by the emitter is a refusal by the function translator. -/
 public theorem transFunc_refused (bounds : List Nat) (ft : Wasm.FuncType) (wf : Wasm.Func)
@@ -1106,6 +1118,16 @@ public theorem transModule_lookup (bounds : List Nat) (m : Wasm.Module) (out : M
         cases translated
         change (lowered.map (fun fo => match fo with | some fn => fn | none => default))[fid]? = some fn
         simp [Array.getElem?_map, pick, lower, ht, hr]
+  · contradiction
+
+/-- Successful module translation does not add or drop functions. -/
+public theorem transModule_size (bounds : List Nat) (m : Wasm.Module) (out : Module)
+    (translated : transModule bounds m = some out) : out.funcs.size = m.funcs.size := by
+  unfold transModule at translated
+  dsimp only at translated
+  split at translated
+  · cases translated
+    simp only [Array.size_map]
   · contradiction
 
 end Revold.Smir.FromWasm

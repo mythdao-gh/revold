@@ -86,22 +86,9 @@ private theorem term_extends (blocks : Array Block) (funcs : Array Func) (f : Na
       cases v with
       | i32 slot =>
         dsimp only
-        cases table[slot.toNat]? with
-        | none => exact Or.inr rfl
-        | some elem =>
-          cases elem with
-          | none => exact Or.inr rfl
-          | some fid =>
-            dsimp only
-            cases funcs[fid]? with
-            | none => exact Or.inr rfl
-            | some callee =>
-              dsimp only
-              by_cases sig : callee.signature = expected
-              · simp only [sig, ite_true]
-                exact execCall_extends blocks funcs st fid args dsts cont contArgs _ _ ih
-              · simp only [sig]
-                exact Or.inr rfl
+        cases resolveIndirect funcs expected table slot.toNat with
+        | error => exact Or.inr rfl
+        | ok fid => exact execCall_extends blocks funcs st fid args dsts cont contArgs _ _ ih
       | _ => exact Or.inr rfl
 
 private theorem exec_succ_extends (funcs : Array Func) (fuel : Nat) :

@@ -95,6 +95,13 @@ the callee and continuation both run at the remaining depth. -/
     else .trap .unreachable
   | _, _ => .trap .unreachable
 
+/-- Resolve a nullable table slot and check the selected function's signature. -/
+@[expose] public def resolveIndirect (funcs : Array Func) (expected : FuncType)
+    (table : Array (Option FuncId)) (slot : Nat) : Except Trap FuncId := do
+  let some (some fid) := table[slot]? | throw .undefinedElem
+  let some callee := funcs[fid]? | throw .undefinedElem
+  if callee.signature = expected then return fid else throw .indirectCallTypeMismatch
+
 mutual
 
 /-- Run one block's straight-line body, then dispatch on its terminator.
@@ -155,16 +162,10 @@ termination_by fuel
     | .callIndirect expected table selector fnArgs dsts cont contArgs =>
       match st.env[selector]? with
       | some (.i32 slot) =>
-        match table[slot.toNat]? with
-        | some (some fid) =>
-          match funcs[fid]? with
-          | none => .trap .undefinedElem
-          | some callee =>
-            if callee.signature = expected then
-              execCall blocks funcs st fid fnArgs dsts cont contArgs
-                (fun bs bid next => execBlock bs funcs fuel' bid next)
-            else .trap .indirectCallTypeMismatch
-        | _ => .trap .undefinedElem
+        match resolveIndirect funcs expected table slot.toNat with
+        | .error t => .trap t
+        | .ok fid => execCall blocks funcs st fid fnArgs dsts cont contArgs
+          (fun bs bid next => execBlock bs funcs fuel' bid next)
       | _ => .trap .unreachable
     | .ret vals => .ret (vals.map (fun v => st.env[v]?.getD (.i32 0))) st.mem
 termination_by fuel

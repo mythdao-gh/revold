@@ -34,7 +34,7 @@ deriving DecidableEq, Repr, Inhabited
 deriving instance Repr for ByteArray
 
 /-- The static type of a runtime value. -/
-public def Value.ty : Value → Ty
+@[expose] public def Value.ty : Value → Ty
   | .i32 _ => .i32
   | .i64 _ => .i64
   | .funcref _ => .funcref

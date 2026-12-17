@@ -33,7 +33,7 @@ public inductive Value where
 deriving DecidableEq, Repr, Inhabited
 
 /-- The type of a value, for type-checking against `ValType`. -/
-public def Value.typeOf : Value → ValType
+@[expose] public def Value.typeOf : Value → ValType
   | .i32 _ => .i32
   | .i64 _ => .i64
   | .funcref _ => .funcref
