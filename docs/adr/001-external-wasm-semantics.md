@@ -1,15 +1,12 @@
 # ADR 001: Use an external Lean Wasm semantics as the L0 adapter
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-17
 
 ## Decision
 
 Revold should stop extending its hand-written `Revold.Wasm` evaluator as the
-long-term semantic authority. The intended L0 interface is an adapter over an
-external, independently maintained Lean WebAssembly semantics. The preferred
-candidate is [Wasm.lean](https://github.com/argumentcomputer/Wasm.lean) (MIT),
-with [WasmLean](https://github.com/T-Brick/lean-wasm) (GPL-3.0) and [Talos](https://github.com/cajal-technologies/talos) (AGPL-3.0, work in progress) as alternatives. A static Revold subset predicate selects the supported instructions.
+long-term semantic authority. The intended L0 interface is an adapter over an external, independently maintained Lean WebAssembly semantics. **Talos is the selected external oracle**, not a Revold dependency or trusted-computing-base component. A static Revold subset predicate selects the supported instructions, and an out-of-process differential harness compares observable outcomes.
 
 The first implementation should be an explicit adapter seam, not an immediate
 rewrite of every downstream theorem:
@@ -30,24 +27,19 @@ as a reference adapter, but it must not silently be called the external model.
 
 ## Candidate assessment
 
-`Wasm.lean` is the first candidate for an integration spike because it is
-MIT-licensed, implemented in Lean 4, and supplies a Wasm runtime plus WAST/
-binary tooling. Its public README describes it as a Wasm implementation rather
-than a complete mechanization, so the spike must verify that the required
-numeric and trap definitions are exposed and sufficiently theorem-friendly.
-
-WasmLean is a more specification-shaped alternative: its repository is
-organized like the official Wasm specification, with syntax, validation,
-dynamics, binary, and text modules. It is GPL-3.0, which may be incompatible
-with Revold distribution and therefore needs legal review before reuse.
-
 Talos is written in Lean 4, exposes an interpreter-only package, and explicitly
 states that its executable definitions are also the definitions used for
-reasoning. It is optimized for reasoning clarity rather than speed, which fits
-Revold's security-over-throughput goal. Its README documents instruction-level
-proofs, a WP layer, a Wasm test-suite runner, and an interpreter dependency
-seam. It is currently AGPL-3.0 and work in progress, so license and API review
-are release blockers.
+reasoning. It has the required explicit small-step outcomes, validation seam,
+trap taxonomy, deterministic stepping theorems, and existing signed arithmetic
+regressions. It is optimized for reasoning clarity rather than speed, which
+fits Revold's security-over-throughput goal. Talos is AGPL-3.0 and work in
+progress, so it is kept outside the Revold checkout and invoked only as an
+oracle by `oracle/talos/check.sh`.
+
+`Wasm.lean` was rejected as the oracle after its current engine exposed
+`div_s`/`rem_s` as unchecked host integer operations and explicitly marked
+bit-size/overflow checking as TODO. WasmLean remains a possible independent
+cross-check but is GPL-3.0.
 
 For a permissive-language end state, WasmCert-Rocq is a useful external oracle:
 it is MIT for its main theories and has mature Wasm numeric, instantiation,
@@ -95,16 +87,18 @@ semantics.
 
 ## Migration plan
 
-1. Pin a Talos revision and record license/API compatibility.
-2. Add a small `Revold/Wasm/External` adapter package or sibling checkout.
-3. Define the static subset predicate and a translation from the external AST
-   into the existing Revold AST/SMIR input shape.
-4. Prove arithmetic and trap correspondence first, including signed remainder.
-5. Replace the L0 premise in one downstream theorem (the straight-line numeric
-   fragment), keeping the current evaluator as a differential reference.
-6. Migrate memory and control-flow theorems in separate commits.
-7. Remove or demote the hand-written evaluator only after all downstream seams
-   use the external adapter and the Wasm conformance regressions pass.
+1. Pin Talos revision `33d92eb2ce0c90786dfc58ee9e590e3c74079024` and record its
+   license/API compatibility.
+2. Keep Talos outside Revold and run `oracle/talos/check.sh` against the pinned
+   checkout and shared WAT fixtures.
+3. Define the static subset predicate in Revold and a differential outcome
+   format; do not import Talos modules into Revold's Lake workspace.
+4. Compare arithmetic and trap outcomes first, including signed remainder.
+5. Add memory/control fixtures and compare them at the same observable seam.
+6. Use mismatches to repair Revold's own L0 semantics and proofs; Talos oracle
+   agreement is evidence and regression protection, not a Lean theorem.
+7. Keep the hand-written evaluator as the trusted formal model until a future
+   decision replaces it with a separately licensed, directly integrated model.
 
 ## Alternatives rejected
 
@@ -119,9 +113,9 @@ semantics.
 
 ## Consequences
 
-Positive: a deeper L0 module with a small stable interface, independent semantic
-maintenance, and a natural place for static feature rejection. Negative: the
-adapter and compatibility proofs are a real detour; Talos's AGPL license and
-work-in-progress API must be resolved before vendoring or linking it into a
-distributable Revold artifact. Until then this ADR is proposed, not a completed
-implementation.
+Positive: an independent, high-quality semantic oracle catches exactly the
+numeric and trap drift that motivated this decision, while preserving Revold's
+small trusted Lean core and avoiding an AGPL dependency. Negative: oracle
+agreement is not a machine-checked proof inside Revold; the fixture harness
+must be maintained, and Talos's AGPL license/work-in-progress API remain
+relevant to anyone obtaining or running the oracle.
