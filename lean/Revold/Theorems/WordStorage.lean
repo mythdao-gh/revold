@@ -22,6 +22,28 @@ public theorem read_bytes (v : UInt32) : readU32Le (bytes v) 0 = v := by
     (v >>> 16).toUInt8.toUInt32 <<< 16 ||| (v >>> 24).toUInt8.toUInt32 <<< 24 = v
   bv_decide
 
+/-- The four shifted bytes occupy disjoint bit ranges. -/
+public theorem assemble_le (a b c d : UInt8) :
+    a.toUInt32 ||| (b.toUInt32 <<< 8) ||| (c.toUInt32 <<< 16) ||| (d.toUInt32 <<< 24) =
+      a.toUInt32 + (b.toUInt32 <<< 8) + (c.toUInt32 <<< 16) + (d.toUInt32 <<< 24) := by
+  bv_decide
+
+/-- The natural-number value of a word loaded from four consecutive bytes. -/
+public theorem read_toNat (mem : ByteArray) (addr : Nat) :
+    (readU32Le mem addr).toNat = (mem.get! addr).toNat + (mem.get! (addr + 1)).toNat * 256 +
+      (mem.get! (addr + 2)).toNat * 256^2 + (mem.get! (addr + 3)).toNat * 256^3 := by
+  unfold readU32Le
+  dsimp only
+  rw [assemble_le]
+  have b := (mem.get! (addr + 1)).toNat_lt
+  have c := (mem.get! (addr + 2)).toNat_lt
+  have d := (mem.get! (addr + 3)).toNat_lt
+  have a := (mem.get! addr).toNat_lt
+  simp only [UInt32.toNat_add, UInt32.toNat_shiftLeft, UInt8.toNat_toUInt32, Nat.shiftLeft_eq]
+  change ((((_ + _ * 256 % 4294967296) % 4294967296 + _ * 65536 % 4294967296) % 4294967296 +
+    _ * 16777216 % 4294967296) % 4294967296) = _
+  omega
+
 /-- Writing the only word in a four-byte bank replaces all four bytes. -/
 public theorem write_word (mem : ByteArray) (v : UInt32) (size : mem.size = 4) :
     writeU32Le mem 0 v = bytes v := by

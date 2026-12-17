@@ -81,6 +81,43 @@ public theorem write_normalized {n : Nat} (bank : Vector (F p) n) (addr : Nat)
   split <;> try assumption
   split <;> assumption
 
+/-- Select four consecutive little-endian wires, without an alignment assumption. -/
+@[expose] public def read {α : Type} {n : Nat} (bank : Vector α n) (addr : Nat)
+    (fits : addr + 4 ≤ n) : U32 α :=
+  ⟨bank[addr]'(by omega), bank[addr + 1]'(by omega),
+    bank[addr + 2]'(by omega), bank[addr + 3]'(by omega)⟩
+
+public theorem map_read {α β : Type} {n : Nat} (f : α → β) (bank : Vector α n)
+    (addr : Nat) (fits : addr + 4 ≤ n) :
+    (read bank addr fits).map f = read (bank.map f) addr fits := by
+  simp only [read, U32.map, Vector.getElem_map]
+
+omit [Fact p.Prime] [Fact (p > 512)] in
+public theorem read_normalized {n : Nat} (bank : Vector (F p) n) (addr : Nat)
+    (fits : addr + 4 ≤ n) (valid : BankBytes bank) : (read bank addr fits).Normalized :=
+  ⟨valid ⟨addr, by omega⟩, valid ⟨addr + 1, by omega⟩,
+    valid ⟨addr + 2, by omega⟩, valid ⟨addr + 3, by omega⟩⟩
+
+omit [Fact p.Prime] [Fact (p > 512)] in
+/-- Any normalized bank read decodes to the evaluator's exact load value. -/
+public theorem decode_read {n : Nat} (bank : Vector (F p) n) (addr : Nat)
+    (fits : addr + 4 ≤ n) (valid : BankBytes bank) :
+    Addition32.decode (read bank addr fits) = Smir.readU32Le (decode bank) addr := by
+  have byte (i : Fin n) : ((decode bank).get! i.val).toNat = bank[i.val].val := by
+    let data := (bank.map fun limb => UInt8.ofNat limb.val).toArray
+    have inside : i.val < data.size := by simp [data]
+    change data[i.val]!.toNat = _
+    rw [getElem!_pos data i.val inside]
+    simp only [data, Vector.getElem_toArray, Vector.getElem_map]
+    exact Nat.mod_eq_of_lt (valid i)
+  apply UInt32.toNat_inj.mp
+  rw [Addition32.decode_toNat _ (read_normalized bank addr fits valid), Theorems.WordStorage.read_toNat]
+  simp only [read, U32.value]
+  have atByte (idx : Nat) (hi : idx < n) : ((decode bank).get! idx).toNat = bank[idx].val :=
+    byte ⟨idx, hi⟩
+  rw [atByte addr (by omega), atByte (addr + 1) (by omega),
+    atByte (addr + 2) (by omega), atByte (addr + 3) (by omega)]
+
 /-- A checked byte address and the full bank are explicit in the circuit
 interface. The output bank keeps all bytes not written by this step. -/
 public abbrev Ports (n : Nat) := ProvablePair (fields n) U32

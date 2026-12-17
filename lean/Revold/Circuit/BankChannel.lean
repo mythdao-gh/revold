@@ -469,6 +469,48 @@ public theorem timeline_memory {n : Nat} (env : Environment (F p)) (offset : Nat
     rw [Fin.ext key]
   exact decoded.trans (congrAt _ storesEq _ _ rfl)
 
+omit [Fact p.Prime] [Fact (p > 512)] in
+private theorem snapshots_normalized {n : Nat} (before : Vector (F p) n)
+    (stores : List (Nat × U32 (F p))) (t : Fin (stores.length + 1))
+    (initial : DenseBank.BankBytes before) (valid : ∀ s ∈ stores, s.2.Normalized) :
+    DenseBank.BankBytes (snapshots before stores t) := by
+  induction stores generalizing before with
+  | nil => exact initial
+  | cons s rest ih =>
+    obtain ⟨addr, word⟩ := s
+    refine Fin.cases initial (fun i => ?_) t
+    exact ih _ i (DenseBank.write_normalized before addr word initial (valid _ List.mem_cons_self))
+      (fun s h => valid s (List.mem_cons_of_mem _ h))
+
+/-- Read any in-bounds word from a balanced snapshot, including words whose
+bytes came from different stores. The read observes exactly that epoch. -/
+public theorem timeline_load {n : Nat} (env : Environment (F p)) (offset : Nat)
+    (before : Vector (Expression (F p)) n) (stores : List (Nat × U32 (Expression (F p))))
+    (claim : Fin (stores.length + 1) → Vector (Expression (F p)) n)
+    (epochs : stores.length + 1 ≤ p) (capacity : n ≤ p) (room : 2 * ((stores.length + 1) * n) < p)
+    (initial : DenseBank.BankBytes (before.map (Expression.eval env)))
+    (valid : ∀ s ∈ stores, (s.2.map (Expression.eval env)).Normalized)
+    (balanced : (Balance.multiset (F := F p)).Balanced
+      (((timeline (snapshots before stores) claim).operations offset).interactionValues env))
+    (t : Fin (stores.length + 1)) (addr : Nat) (fits : addr + 4 ≤ n) :
+    let loaded := (DenseBank.read (claim t) addr fits).map (Expression.eval env)
+    loaded.Normalized ∧ Addition32.decode loaded =
+      Smir.readU32Le (memoryAt (DenseBank.decode (before.map (Expression.eval env)))
+        (stores.map fun (a, w) => (a, Addition32.decode (w.map (Expression.eval env))))
+        ⟨t.val, by simpa using t.isLt⟩) addr := by
+  have equal := (timeline_iff epochs capacity room env offset (snapshots before stores) claim).mp balanced t
+  have normalized : DenseBank.BankBytes ((claim t).map (Expression.eval env)) := by
+    rw [equal, map_snapshots]
+    apply snapshots_normalized _ _ _ initial
+    intro s hs
+    obtain ⟨⟨a, w⟩, h, rfl⟩ := List.mem_map.mp hs
+    exact valid (a, w) h
+  have memory := timeline_memory env offset before stores claim epochs capacity room valid balanced t
+  dsimp only
+  rw [DenseBank.map_read]
+  exact ⟨DenseBank.read_normalized _ _ fits normalized,
+    (DenseBank.decode_read _ _ fits normalized).trans (congrArg (fun mem => Smir.readU32Le mem addr) memory)⟩
+
 /-- A balanced post-store snapshot is exactly the one returned by FMIR,
 and the word read from it is the written word. The incoming bank is bound
 by the input wires; no independently supplied initial memory is trusted. -/

@@ -199,6 +199,15 @@ example : timelineAccepts expectedSnapshots := by
     rcases casesI with rfl | rfl | rfl | rfl | rfl | rfl <;>
       simp [expectedSnapshots, channelBank, channelWord, DenseBank.write, circuit_norm]
 
+-- Reading from address 1 after the second store crosses both writes.
+private def snapshotWord (epoch : Fin 3) : UInt32 :=
+  let bank := BankChannel.snapshots channelBank overlappingStores epoch
+  Addition32.decode ((DenseBank.read bank 1 (by decide)).map (Expression.eval channelEnv))
+
+#guard snapshotWord 0 == 0x05060708
+#guard snapshotWord 1 == 0x12345678
+#guard snapshotWord 2 == 0xabcdef78
+
 -- Replaying epoch 1 as epoch 2 fails, even though both are legitimate snapshots.
 example : ¬timelineAccepts (fun t => expectedSnapshots (if t = 2 then 1 else t)) := by
   intro h
