@@ -160,7 +160,7 @@ The compiler does not take a separate memory witness. -/
 @[expose] public def initialBank (mem : ByteArray) : Vector (Expression (F p)) mem.size :=
   Vector.ofFn fun i => .const (mem.data[i.val].toNat : F p)
 
-private theorem decode_initialBank (env : Environment (F p)) (mem : ByteArray) :
+public theorem decode_initialBank (env : Environment (F p)) (mem : ByteArray) :
     DenseBank.decode ((initialBank mem).map (Expression.eval env)) = mem := by
   apply ByteArray.ext
   have byte (i : Fin mem.size) : (mem.data[i.val].toNat : Nat) < p :=

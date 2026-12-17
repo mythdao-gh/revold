@@ -1,6 +1,6 @@
 # Phase 3 — Clean circuit lowering: progress checkpoint
 
-2026-12-17 · v1 · Baseline: Phase 3 in `PLAN.md`
+2026-12-17 · v2 · Baseline: Phase 3 in `PLAN.md`
 
 ## 1. Headline
 
@@ -19,6 +19,7 @@ General FMIR lowering and Rust equivalence remain open.
 `ResolveStores.compile_correct` binds the dense bank to the Wasm instance, including active data segments.
 It proves that the emitted channel messages balance and the final bank matches Wasm execution.
 An out-of-bounds store is refused, not compiled into a partial write.
+`PrefixBank.compile_correct` limits channel messages to the written prefix and reconstructs the full final memory.
 
 `CompiledClock` composes certified entry and tick circuits with either an inferred acyclic budget or a supplied rank.
 The proof works for arbitrary satisfying assignments. The converse uses Clean’s executable witness interpreter.
@@ -27,9 +28,10 @@ The proof works for arbitrary satisfying assignments. The converse uses Clean’
 
 - Parameter reads and calls in the Wasm frontend still limit which programs reach circuit lowering.
 - General guarded ticks and runtime memory addresses are not emitted by the current compiler.
-- The bank uses the whole initial memory. Range-based sizing, page tables, and clock integration are open.
+- Range sizing covers static stores. Page tables and clock integration are open.
 - The production Rust circuit emitter and witness generator are not yet covered by Hax equivalence.
 
 ## Changelog
 
+- v2: Record range-sized storage and full-memory reconstruction.
 - v1: Record the verified arithmetic, storage, and clock paths against the Phase 3 briefs.

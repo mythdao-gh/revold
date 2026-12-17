@@ -45,6 +45,7 @@ this table honest — a row is `proven` only when its theorem exists and compile
 | Dense-bank channel balance | L2↔L3 | `BankChannel.timeline_iff`, `timeline_memory` | **proven** for finite sequences of static stores |
 | Checked static store sequences | L2↔L3 | `StaticStores.lowerProgram_correct` | **proven** for constant stores with checked capacity; runtime addresses and page tables remain open |
 | Wasm→Clean closed constant stores | L0↔L3 | `ResolveStores.compile_correct` | **proven** for accepted closed store-only functions, with instantiated memory and balanced channels |
+| Range-sized bank for closed Wasm stores | L0↔L3 | `PrefixBank.compile_correct` | **proven** for static store ranges; preserves the entire untouched suffix |
 | Wasm→Clean closed i32 addition | L0↔L3 | `ClosedAddition32.compile_spec` | **proven** for a checked two-constant addition lowered through the actual frontend |
 | Rust arithmetic ≡ Lean arithmetic (Hax) | L1 | `hax/Arithmetic.lean` | **proven** for wrapping add/sub/mul at both widths; full evaluator and decoder equivalence open |
 | Wasm→Clean scheduled circuit | L0↔L3 | `CompiledClock.constraints_sound`, `witness_of_source` and bounded variants | **proven** with certified entry and tick circuits and an inferred acyclic or supplied state-rank budget |

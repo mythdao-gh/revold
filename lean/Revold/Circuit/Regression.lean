@@ -1,6 +1,6 @@
 import Revold.Circuit.ClosedAddition32
 import Revold.Circuit.Branch32
-import Revold.Circuit.ResolveStores
+import Revold.Circuit.PrefixBank
 import Revold.Circuit.GuardedBranch
 import Clean.Circuit.WitnessGeneration
 
@@ -260,5 +260,20 @@ private def compiledStoreBytes (offset : Nat) : Option (Array UInt8) := do
   { (storeSource 0) with types := #[⟨[.i32], []⟩] } 0).isNone
 #guard (ResolveStores.compile (p := pBabybear) []
   { (storeSource 0) with types := #[⟨[], [.i32]⟩] } 0).isNone
+
+-- The six-byte prefix fits even in the small field. An active data byte
+-- outside that prefix is still part of the observable final memory.
+private def prefixSource : Wasm.Module :=
+  { (storeSource 0) with data := (storeSource 0).data.push ⟨65000, #[42], true⟩ }
+
+private def prefixResult : Option (Nat × Nat × Array UInt8 × UInt8) := do
+  let artifact ← PrefixBank.compile (p := p1009) [] prefixSource 0
+  let bytes := artifact.memory channelEnv
+  some (artifact.width, bytes.size, bytes.data.extract 0 7, bytes.get! 65000)
+
+#guard prefixResult == some (6, 65536, #[9, 0x78, 0xef, 0xcd, 0xab, 0x90, 0], 42)
+#guard (PrefixBank.compile (p := pBabybear) [] (storeSource 65532) 0).isNone
+-- This range fits in source memory but is too wide for the small field.
+#guard (PrefixBank.compile (p := p1009) [] (storeSource 65531) 0).isNone
 
 end Revold.CleanLowering.Regression

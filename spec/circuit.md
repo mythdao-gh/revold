@@ -59,6 +59,10 @@ whole initial bank to the instantiated module, including active data
 segments. `compile_correct` proves that the emitted channels balance and
 the output bank matches the Wasm return. This path accepts closed,
 one-tick store-only functions and refuses out-of-bounds stores.
+`PrefixBank.compile` uses the same resolution to size the channel bank to
+the smallest dense prefix that contains every write. Its correctness
+theorem restores the untouched suffix, so the decoded output is still the
+whole Wasm memory, including data segments outside that prefix.
 
 `CleanLowering.CompiledClock` connects a certified tick and entry circuit
 to an accepted Wasm translation. The budget may be inferred for an acyclic
