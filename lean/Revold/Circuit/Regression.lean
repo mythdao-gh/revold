@@ -4,7 +4,7 @@ import Revold.Circuit.PrefixBank
 import Revold.Circuit.GuardedBranch
 import Revold.Circuit.GuardedStore
 import Revold.Circuit.DynamicLoad
-import Revold.Circuit.DynamicStore
+import Revold.Circuit.DynamicMemory
 import Clean.Circuit.WitnessGeneration
 
 set_option autoImplicit false
@@ -387,5 +387,25 @@ private def storedBank (base : UInt32) (offset : Nat) : Option (Bool × Array UI
 #guard storedBank 0xffffffff 1 == some (false, #[9, 8, 7, 6, 5, 4])
 #guard (DynamicStore.lower (p := p1009) 6
   ⟨0, 2, #[⟨[], #[.store 0 1 0], .ret []⟩]⟩).isNone
+
+private def storeThenLoad (storeBase loadBase : UInt32) : Option (Bool × Bool × UInt32 × Array UInt8) := do
+  let store ← DynamicStore.lower (p := p1009) 6 (DynamicStore.program 0)
+  let load ← DynamicLoad.lower (p := p1009) 6 (DynamicLoad.program 0)
+  let storeVars : Var (DynamicStore.Ports 6) (F p1009) :=
+    (ProvableType.const (M := U32) (U32.fromUInt32 storeBase), channelBank, channelWord)
+  let loadAddress := ProvableType.const (M := U32) (U32.fromUInt32 loadBase)
+  let claims := DynamicMemory.banks channelBank (store.output storeVars 0).2
+  let circuit := DynamicMemory.assemble store load storeVars loadAddress claims
+  let hint := ProverHint.empty (F p1009)
+  let env := (ProverEnvironment.fromArray (circuit.witgen hint) (fun _ _ => #[]) hint).toEnvironment
+  let (storeBit, result, final) := circuit.output 0
+  return (Expression.eval env storeBit == 1, Expression.eval env result.1 == 1,
+    Addition32.decode (eval env result.2), (DenseBank.decode (final.map (Expression.eval env))).data)
+
+-- The assembled load crosses the write boundary and sees one untouched byte.
+#guard storeThenLoad 1 2 == some (true, true, 0x04123456, #[9, 0x78, 0x56, 0x34, 0x12, 4])
+-- A successful speculative load cannot erase a prior store failure.
+#guard storeThenLoad 3 1 == some (false, true, 0x05060708, #[9, 8, 7, 6, 5, 4])
+#guard storeThenLoad 1 3 == some (true, false, 0, #[9, 0x78, 0x56, 0x34, 0x12, 4])
 
 end Revold.CleanLowering.Regression

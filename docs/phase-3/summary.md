@@ -1,6 +1,6 @@
 # Phase 3 — Clean circuit lowering: progress checkpoint
 
-2026-12-17 · v3 · Baseline: Phase 3 in `PLAN.md`
+2026-12-17 · v4 · Baseline: Phase 3 in `PLAN.md`
 
 ## 1. Headline
 
@@ -28,12 +28,13 @@ The proof works for arbitrary satisfying assignments. The converse uses Clean’
 ## 3. Still open
 
 - Parameter reads and calls in the Wasm frontend still limit which programs reach circuit lowering.
-- General guarded ticks and runtime memory addresses are not emitted by the current compiler.
+- Runtime i32 accesses are proven for checked FMIR shapes. General tick emission is open.
 - Range sizing covers static stores. Page tables and clock integration are open.
 - The production Rust circuit emitter and witness generator are not yet covered by Hax equivalence.
 
 ## Changelog
 
+- v4: Record runtime i32 loads and stores and their versioned channel composition.
 - v3: Record versioned reads and guarded-store channel soundness.
 - v2: Record range-sized storage and full-memory reconstruction.
 - v1: Record the verified arithmetic, storage, and clock paths against the Phase 3 briefs.

@@ -40,6 +40,10 @@ flag and zero word otherwise. The effective address does not wrap.
 `DynamicStore.lower` uses the same address checks to select a four-byte
 update. On failure it reports the exact FMIR trap and leaves the bank
 wires unchanged, even when the first bytes of the word would fit.
+`DynamicMemory.assemble` connects a runtime store to a runtime load
+through the versioned bank channel. `assemble_exec` starts from the
+emitted constraints and transfer balance. The load observes the
+post-store bank, and a store trap takes precedence over the load.
 
 `CleanLowering.Clock.unroll` composes a verified tick into a finite Clean
 circuit with a proof of the FMIR trace. `GuardedBranch.scheduled` implements
@@ -101,5 +105,5 @@ them. The caller still supplies the circuit’s witness dependency proof.
 This does not supply a general tick emitter or a Rust witness proof.
 
 General guarded arm effects, parameter reads in the Wasm frontend,
-channel-backed runtime accesses, page tables, and wiring storage into
+general runtime memory traces, page tables, and wiring storage into
 the compiled clock remain open.
