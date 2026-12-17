@@ -49,5 +49,14 @@ trap reasons. `step_lower` proves that the dispatcher preserves exact
 resolution, including failed slots before argument binding. It does not
 allocate callee frames or splice continuations.
 
-Call elimination, concrete-loop unrolling, and the Clean encoding of guarded
-state transitions are separate work.
+## Finite schedule
+
+`Fmir.Schedule` fixes the number of clock layers. Each row follows the
+previous row, and padding after a return or trap copies the finished state.
+The row contract rejects timeout and uniquely determines every row.
+`ScheduledPipeline` proves that this contract is equivalent to the Wasm
+evaluator for accepted acyclic functions, or with a cyclic rank certificate.
+
+This is a Lean relation on rows, not a Clean circuit. General call
+elimination, specialized concrete-loop unrolling, and the Clean encoding
+remain open.

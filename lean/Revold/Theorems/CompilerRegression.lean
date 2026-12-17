@@ -5,6 +5,7 @@ import Revold.Theorems.AcyclicPipeline
 import Revold.Theorems.Countdown
 import Revold.Theorems.ModuleFuel
 import Revold.Fmir.Indirect
+import Revold.Theorems.ScheduledPipeline
 
 set_option autoImplicit false
 
@@ -409,5 +410,27 @@ private def undefinedEdge (slot : UInt32) : Bool :=
 #guard match runResolvedEdge (.i64 0) 1 with
   | .trap .unreachable => true
   | _ => false
+
+-- A one-tick return leaves the remaining scheduled rows inert.
+private def paddingProgram : Fmir.Program :=
+  ⟨0, 1, #[⟨[], #[.const32 9 0], .ret [0]⟩]⟩
+
+#guard match Fmir.Schedule.rows paddingProgram 3 [] zeroWord with
+  | [.ret [.i32 9] a, .ret [.i32 9] b, .ret [.i32 9] c] =>
+    a == zeroWord && b == zeroWord && c == zeroWord
+  | _ => false
+
+-- Correct length and a correct final row are insufficient: the middle
+-- row must also satisfy the local transition, even after a return.
+example : ¬ Fmir.Schedule.Accepts paddingProgram 3 [] zeroWord
+    [.ret [.i32 9] zeroWord, .trap .unreachable, .ret [.i32 9] zeroWord]
+    (.ret [.i32 9] zeroWord) := by
+  intro h
+  unfold Fmir.Schedule.Accepts at h
+  obtain ⟨_, _, _, trace, _⟩ := h
+  cases trace with
+  | tick _ rest =>
+    cases rest with
+    | tick impossible _ => cases impossible
 
 end Revold.Theorems.CompilerRegression

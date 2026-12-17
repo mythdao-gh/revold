@@ -42,3 +42,4 @@ public import Revold.Fmir.Indirect
 public import Revold.Theorems.AcyclicPipeline
 public import Revold.Theorems.BoundedPipeline
 public import Revold.Theorems.Countdown
+public import Revold.Theorems.ScheduledPipeline

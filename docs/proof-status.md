@@ -35,6 +35,7 @@ this table honest — a row is `proven` only when its theorem exists and compile
 | SMIR→FMIR call-free dispatcher | L1→L2 | `Flatten.lower_exec` | **proven**: exact SMIR result at two fuel units per tick; inlining, checked loop bounds, and concrete-loop unrolling are open |
 | Wasm→FMIR at fixed ticks | L0↔L2 | `AcyclicPipeline.compile_equiv` | **proven** for accepted acyclic functions in initialized modules |
 | Wasm→FMIR with a cyclic budget certificate | L0↔L2 | `BoundedPipeline.lower_equiv` | **proven** with a supplied rank and entry bound; `Countdown.budget` constructs an example for a typed back edge |
+| Fixed FMIR row schedule | L0↔L2 | `ScheduledPipeline.acyclic_equiv`, `bounded_equiv` | **proven** for accepted inputs; every row is fixed, including padding; Clean constraints remain open |
 | FMIR passes (guard/state simplification) | L2 | per-pass preservation | not started |
 | FMIR→Clean circuit (incl. storage interpretation) | L2→L3 | `Spec_fmir ⇒ FormalCircuit.Spec` | not started |
 | Rust arithmetic ≡ Lean arithmetic (Hax) | L1 | `hax/Arithmetic.lean` | **proven** for wrapping add/sub/mul at both widths; full evaluator and decoder equivalence open |
