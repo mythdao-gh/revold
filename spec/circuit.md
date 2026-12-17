@@ -49,7 +49,9 @@ balanced claims imply the exact FMIR result. A claim from the untaken
 store arm cannot substitute for the unchanged bank. `published_witness`
 proves that Clean’s witness generator satisfies the store constraints and
 that claims wired to the published banks balance. Witness generation
-preserves the inputs already bound in its seed.
+preserves the inputs already bound in its seed. `packed_witness` proves
+the required wire dependencies for the emitted store circuit, so callers
+using packed inputs do not need to supply either proof.
 
 `CleanLowering.BankChannel` preallocates byte messages for the initial
 bank and its post-store snapshot. Messages are keyed by version and byte

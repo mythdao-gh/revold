@@ -313,4 +313,81 @@ public theorem published_witness {n : Nat} {candidate : Fmir.Program}
     rw [initial]
     exact ran
 
+omit [Fact (p > 512)] in
+/-- In the packed layout, the zero tests read the seed's guard limbs.
+Each boolean witness then reads its own earlier inverse witness. -/
+public theorem computable (n addr : Nat) : ((circuit (p := p) n addr).main
+    (varFromOffset (Ports n) 0)).ComputableWitnesses (size (Ports n)) := by
+  intro env other
+  simp only [Circuit.operations, Operations.ComputableWitnesses, circuit, main,
+    circuit_norm, Gadgets.IsZero.circuit, Gadgets.IsZero.main,
+    Operations.forAllFlat, FormalCircuit.toSubcircuit, Gadgets.Conditional.main]
+  constructor
+  · rw [Operations.forAll_toFlat_iff]
+    unfold Operations.forAllFlat
+    rw [Circuit.foldlRange.forAll]
+    intro i
+    simp only [circuit_norm, Gadgets.IsZeroField.circuit, Operations.toFlat, FlatOperation.forAll]
+    have limb (k : Nat) (hk : 4 ≤ k) (same : ProverEnvironment.AgreesBelow k env other) :
+        Expression.eval env.toEnvironment (toElements (M := U32) (varFromOffset U32 0))[i.val] =
+          Expression.eval other.toEnvironment (toElements (M := U32) (varFromOffset U32 0))[i.val] := by
+      have reads := CompiledClock.input_reads (F := F p) (Input := U32) 0 k (by exact hk)
+      have eq := reads env other same
+      dsimp only at eq
+      rw [ProvableType.getElem_eval_toElements, ProvableType.getElem_eval_toElements, eq]
+    refine ⟨?_, ?_, ?_⟩
+    · intro agree
+      have same := limb _ (by omega) agree
+      have invEq {x y : F p} (dx : Decidable (x = 0)) (dy : Decidable (y = 0)) (h : x = y) :
+          (if @decide (x = 0) dx = true then (0 : F p) else x⁻¹) =
+            (if @decide (y = 0) dy = true then (0 : F p) else y⁻¹) := by
+        subst y
+        rw [Subsingleton.elim dx dy]
+      exact congrArg (fun x : F p => #[x]) (invEq _ _ same)
+    · intro agree
+      rw [limb _ (by omega) agree, agree _ (by omega)]
+    · simp [FormalAssertion.toSubcircuit, Gadgets.Equality.main, circuit_norm, Operations.toFlat,
+        FlatOperation.forAll, Circuit.forEach]
+  · trivial
+
+omit [Fact (p > 512)] in
+/-- Successful lowering supplies the dependency proof for the actual circuit. -/
+public theorem lower_computable {n : Nat} {candidate : Fmir.Program}
+    {c : FormalCircuit (F p) (Ports n) (fields n)} (lowered : lower n candidate = some c) :
+    (c.main (varFromOffset (Ports n) 0)).ComputableWitnesses (size (Ports n)) := by
+  unfold lower at lowered
+  cases found : offsetOf candidate with
+  | none => simp [found] at lowered
+  | some addr =>
+    by_cases fits : addr + 4 ≤ n
+    · simp [found, fits] at lowered
+      subst c
+      exact computable n addr
+    · simp [found, fits] at lowered
+
+/-- For canonical input and claim wires, witness generation is complete
+without a caller-supplied proof of wire dependencies or input binding. -/
+public theorem packed_witness {n : Nat} {candidate : Fmir.Program}
+    {c : FormalCircuit (F p) (Ports n) (fields n)} (lowered : lower n candidate = some c)
+    (input : Ports n (F p)) (hint : ProverHint (F p)) (valid : c.Assumptions input) (room : 4 * n < p) :
+    let vars : Var (Ports n) (F p) := varFromOffset (Ports n) 0
+    let start := size (Ports n)
+    let env := (CompiledClock.witgenInput c hint input).toEnvironment
+    let claims := publishedBanks c vars start
+    ((c.main vars).operations start).ConstraintsHold env ∧
+      (Balance.multiset (F := F p)).Balanced (((publish c vars start claims).operations start).interactionValues env) ∧
+      Fmir.exec candidate 2 [.i32 (Addition32.decode input.1), .i32 (Addition32.decode input.2.2)]
+        (DenseBank.decode input.2.1) = .ret [] (DenseBank.decode ((claims 1).map (Expression.eval env))) := by
+  let vars : Var (Ports n) (F p) := varFromOffset (Ports n) 0
+  let start := size (Ports n)
+  obtain ⟨_, constraints, spec⟩ := CompiledClock.witgenInput_correct c hint input
+    (lower_computable lowered) valid
+  refine ⟨constraints, ?_, ?_⟩
+  · exact (publish_iff c vars start start _ _ (by have := (Fact.out : p > 512); omega) room).mpr (fun _ => rfl)
+  · obtain ⟨_, ran⟩ := lower_exec lowered input _ valid spec
+    let env := (CompiledClock.witgenInput c hint input).toEnvironment
+    change Fmir.exec candidate 2 _ _ = .ret []
+      (DenseBank.decode (Vector.map (Expression.eval env) (c.output vars start)))
+    simpa only [circuit_norm, vars, start, env] using ran
+
 end Revold.CleanLowering.GuardedStore

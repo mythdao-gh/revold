@@ -40,7 +40,7 @@ this table honest — a row is `proven` only when its theorem exists and compile
 | FMIR→Clean wrapping i32 addition | L2↔L3 | `CleanLowering.Addition32.lower_spec` | **proven** for the exact one-arm addition program; guarded control and storage lowering remain open |
 | FMIR→Clean constant-return branch | L2↔L3 | `CleanLowering.Branch32.lower_spec` | **proven** for a normalized i32 selector and two constant arms; arbitrary arm effects remain open |
 | FMIR→Clean guarded clock | L2→L3 | `Clock.unroll`, `GuardedBranch.scheduled_accepts` | **proven** composition for certified ticks, instantiated for a return-or-trap dispatcher with inert padding; general arm lowering open |
-| FMIR→Clean guarded store | L2↔L3 | `GuardedStore.published_exec`, `published_witness` | **proven** for one in-bounds static store; sound channel claims and a matching Clean witness |
+| FMIR→Clean guarded store | L2↔L3 | `GuardedStore.published_exec`, `packed_witness` | **proven** for one in-bounds static store; sound channel claims and a matching Clean witness |
 | FMIR→Clean single-word bank | L2↔L3 | `CleanLowering.WordStorage.lower_spec` | **proven** for an exact four-byte overwrite and readback; general memory channels remain open |
 | FMIR→Clean dense bank | L2↔L3 | `DenseBank.lower_exec` | **proven** for in-bounds static store/readback with the entire bank exposed; no memory channel yet |
 | Dense-bank channel balance | L2↔L3 | `BankChannel.timeline_iff`, `timeline_memory`, `timeline_load` | **proven** for finite static store sequences and in-bounds reads from any snapshot |
