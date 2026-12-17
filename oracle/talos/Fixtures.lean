@@ -1,4 +1,5 @@
 import Revold.Theorems.AcyclicPipeline
+import Revold.Theorems.CallAgreement
 
 /-! Generate closed integer fixtures and observe them through Revold's actual
 source evaluator and checked FMIR pipeline. Talos consumes the generated WAT. -/
@@ -73,8 +74,8 @@ private def runSource (test : Fixture) : Option String := do
   | _ => none
 
 private def runCompiled (m : Wasm.Module) : Option String := do
-  let (p, ticks) ← Theorems.AcyclicPipeline.compile [] m 0
-  match ← Theorems.AcyclicPipeline.run m p ticks [] with
+  let (p, ticks) ← Revold.Theorems.AcyclicPipeline.compile [] m 0
+  match ← Revold.Theorems.AcyclicPipeline.run m p ticks [] with
   | .ret [.i32 v] _ => some s!"value:{v.toInt32.toInt}"
   | .ret [.i64 v] _ => some s!"value:{v.toInt64.toInt}"
   | .trap .divByZero => some "trap:divide-by-zero"
