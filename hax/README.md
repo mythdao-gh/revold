@@ -26,7 +26,8 @@ sh hax/check.sh
 ```
 
 `Arithmetic.lean` checks extracted wrapping addition, subtraction, and
-multiplication; bitwise AND, OR, and XOR; and unsigned division and remainder
-at both widths against `Smir.evalBin`. The i32 proofs preserve the exact
-zero-divisor trap; the i64 API reports traps as `None`. These proofs do not
-yet cover the whole evaluator or any Wasm decoder.
+multiplication; bitwise AND, OR, and XOR; signed and unsigned division;
+and unsigned remainder at both widths against `Smir.evalBin`. The i32
+proofs distinguish a zero divisor from signed overflow. The i64 API
+reports both as `None`. These proofs do not yet cover the whole evaluator
+or any Wasm decoder.
