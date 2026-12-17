@@ -19,7 +19,10 @@ jobs:
       - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee
         with:
           lake-package-directory: lean
-      - run: lake env lean Revold/Theorems/CompilerRegression.lean
+      - name: Check compiler and circuit regressions
+        run: |
+          lake env lean Revold/Theorems/CompilerRegression.lean
+          lake env lean Revold/Circuit/Regression.lean
         working-directory: lean
 
   rust:

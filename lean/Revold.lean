@@ -9,7 +9,7 @@ preservation theorem):
   calls-with-continuations, bounded back edges
 - L2 `Revold.Fmir`  — Flattened Module IR: a call-free dispatcher; call
   elimination and checked loop lowering remain open
-- L3 `Revold.Circuit` — Clean circuit lowering (planned)
+- L3 `Revold.Circuit` — Clean circuit lowering, starting with wrapping i32 addition
 -/
 module
 
@@ -43,3 +43,4 @@ public import Revold.Theorems.AcyclicPipeline
 public import Revold.Theorems.BoundedPipeline
 public import Revold.Theorems.Countdown
 public import Revold.Theorems.ScheduledPipeline
+public import Revold.Circuit.Addition32
