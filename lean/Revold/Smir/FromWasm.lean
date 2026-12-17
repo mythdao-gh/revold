@@ -1071,4 +1071,41 @@ public def transModule (bounds : List Nat) (m : Wasm.Module) : Option Module :=
          , globals := m.globals.map transGlobal }
   else none
 
+/-- Successful module translation preserves function indices and lowers each
+function with the signature at its original Wasm type index. -/
+public theorem transModule_lookup (bounds : List Nat) (m : Wasm.Module) (out : Module)
+    (fid : FuncId) (wf : Wasm.Func) (translated : transModule bounds m = some out)
+    (look : m.funcs[fid]? = some wf) :
+    ∃ ft fn, m.types[wf.typeIdx]? = some ft ∧ out.funcs[fid]? = some fn ∧
+      transFunc bounds ft wf = some fn := by
+  let lower (f : Wasm.Func) := match m.types[f.typeIdx]? with
+    | none => none
+    | some ft => transFunc bounds ft f
+  let lowered := m.funcs.map lower
+  change (if lowered.all (fun fo => match fo with | some _ => true | none => false) then
+      some { types := m.types.map transFuncTy, funcs := lowered.map (fun fo => match fo with | some fn => fn | none => default),
+             memoryPages := m.memory.min, globals := m.globals.map transGlobal } else none) = some out at translated
+  split at translated
+  · next all =>
+    obtain ⟨hi, hget⟩ := Array.getElem_of_getElem? look
+    have hsize : fid < lowered.size := by simpa [lowered] using hi
+    have ha := Array.all_iff_forall.mp all fid hsize ⟨Nat.zero_le _, hsize⟩
+    have hl : lowered[fid] = lower wf := by
+      change (m.funcs.map lower)[fid] = lower wf
+      rw [Array.getElem_map]
+      exact congrArg lower hget
+    rw [hl] at ha
+    have pick : lowered[fid]? = some (lower wf) := by rw [Array.getElem?_eq_getElem hsize, hl]
+    cases ht : m.types[wf.typeIdx]? with
+    | none => simp [lower, ht] at ha
+    | some ft =>
+      cases hr : transFunc bounds ft wf with
+      | none => simp [lower, ht, hr] at ha
+      | some fn =>
+        refine ⟨ft, fn, rfl, ?_, hr⟩
+        cases translated
+        change (lowered.map (fun fo => match fo with | some fn => fn | none => default))[fid]? = some fn
+        simp [Array.getElem?_map, pick, lower, ht, hr]
+  · contradiction
+
 end Revold.Smir.FromWasm

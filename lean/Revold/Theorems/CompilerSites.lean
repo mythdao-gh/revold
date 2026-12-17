@@ -663,4 +663,16 @@ public theorem transFunc_equiv (bounds : List Nat) (ft : Wasm.FuncType)
       cases ran with
       | trapped ranTrap => cases exactTrap <;> cases ranTrap <;> rfl
 
+/-- Lift function equivalence through the actual module translator. The
+same index selects the original Wasm body and its translated SMIR function. -/
+public theorem transModule_equiv (bounds : List Nat) (m : Wasm.Module) (out : Smir.Module)
+    (fid : Nat) (wf : Wasm.Func) (args : List Smir.Value) (mi : Wasm.ModuleInst)
+    (ws : Wasm.St) (res : Smir.Res)
+    (translated : Smir.FromWasm.transModule bounds m = some out)
+    (lookup : m.funcs[fid]? = some wf) (empty : ws.stack = []) (finished : res ≠ .timeout) :
+    (∃ fuel, Smir.execFunc out.funcs fid fuel args ws.mem = res) ↔
+    ∃ exit, Reachability.Reaches mi ⟨wf.body.toList, ws⟩ exit ∧ Reachability.ResultMatches exit res := by
+  obtain ⟨ft, fn, _, hfn, htrans⟩ := Smir.FromWasm.transModule_lookup bounds m out fid wf translated lookup
+  exact transFunc_equiv bounds ft wf fn out.funcs fid args mi ws res htrans hfn empty finished
+
 end Revold.Theorems.CompilerSites
