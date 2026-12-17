@@ -99,9 +99,24 @@ allocates no wires. Keep both status flags so observation checks the store first
   ((s.1, l, s.2), (store.main storeVars).operations start ++
     ((transfer store storeVars start claims).operations next ++ (load.main (loadAddress, claims 1)).operations next))
 
-/-- Soundness at the emitted operation boundary. The channel check covers
-this transfer's own interactions; the two circuit constraints are taken
-from the assembled operation list. -/
+/-- Only the bank transfer emits channel messages. The memory circuits
+cannot contribute other pushes or pulls to the assembled balance check. -/
+public theorem assemble_interactions {storeProgram loadProgram : Fmir.Program}
+    {store : FormalCircuit (F p) (DynamicStore.Ports n) (DynamicStore.Output n)}
+    {load : FormalCircuit (F p) (DynamicLoad.Ports n) DynamicLoad.Result}
+    (stored : DynamicStore.lower n storeProgram = some store)
+    (loaded : DynamicLoad.lower n loadProgram = some load)
+    (storeVars : Var (DynamicStore.Ports n) (F p)) (loadAddress : Var U32 (F p))
+    (claims : Fin 2 → Vector (Expression (F p)) n) (start : Nat) :
+    ((assemble store load storeVars loadAddress claims).operations start).interactions =
+      ((transfer store storeVars start claims).operations (start + store.localLength storeVars)).interactions := by
+  dsimp only [assemble, Circuit.operations]
+  rw [Operations.interactions_append, Operations.interactions_append]
+  rw [DynamicStore.lower_interactions stored, DynamicLoad.lower_interactions loaded]
+  simp only [List.nil_append, List.append_nil]
+
+/-- Soundness from the constraints and channel balance of the same emitted
+operation list. -/
 public theorem assemble_exec {storeProgram loadProgram : Fmir.Program}
     {store : FormalCircuit (F p) (DynamicStore.Ports n) (DynamicStore.Output n)}
     {load : FormalCircuit (F p) (DynamicLoad.Ports n) DynamicLoad.Result}
@@ -115,7 +130,7 @@ public theorem assemble_exec {storeProgram loadProgram : Fmir.Program}
     (holds : ConstraintsHold.Soundness env ((assemble store load storeVars loadAddress claims).operations start))
     (room : 4 * n < p)
     (balanced : (Balance.multiset (F := F p)).Balanced
-      (((transfer store storeVars start claims).operations (start + store.localLength storeVars)).interactionValues env)) :
+      (((assemble store load storeVars loadAddress claims).operations start).interactionValues env)) :
     let out := (assemble store load storeVars loadAddress claims).output start
     thenLoad (Fmir.exec storeProgram 1 [.i32 (Addition32.decode storeInput.1), .i32 (Addition32.decode storeInput.2.2)]
       (DenseBank.decode storeInput.2.1)) loadProgram (Addition32.decode (eval env loadAddress)) =
@@ -127,8 +142,11 @@ public theorem assemble_exec {storeProgram loadProgram : Fmir.Program}
       ConstraintsHold.Soundness env ((transfer store storeVars start claims).operations next) ∧
       ConstraintsHold.Soundness env ((load.main (loadAddress, claims 1)).operations next) := by
     simpa only [assemble, Circuit.operations, ConstraintsHold.Soundness, Operations.forAllNoOffset_append] using holds
+  have transferBalance : (Balance.multiset (F := F p)).Balanced
+      (((transfer store storeVars start claims).operations next).interactionValues env) := by
+    simpa only [Operations.interactionValues, assemble_interactions stored loaded] using balanced
   have exactResult := transfer_exec stored loaded env start next next storeVars storeInput
-    loadAddress claims bound valid addressValid splitHolds.1 splitHolds.2.2 room balanced
+    loadAddress claims bound valid addressValid splitHolds.1 splitHolds.2.2 room transferBalance
   dsimp only [assemble, Circuit.output]
   simpa only [circuit_norm] using exactResult
 

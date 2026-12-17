@@ -168,6 +168,36 @@ private theorem collect_spec {n offset : Nat} (range : n < 2^32)
     unfold main
     circuit_proof_start [maskCircuit]
 
+omit [Fact (p > 512)] in
+private theorem interactions_flatten_empty (xs : List (Operations (F p)))
+    (h : ∀ ops ∈ xs, Operations.interactions ops = []) : Operations.interactions xs.flatten = [] := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    rw [List.flatten_cons, Operations.interactions_append, h x List.mem_cons_self, List.nil_append]
+    exact ih (fun ops hm => h ops (List.mem_cons_of_mem _ hm))
+
+omit [Fact (p > 512)] in
+private theorem zero_test_interactions (addr : Var U32 (F p)) (start : Nat) :
+    ((Gadgets.IsZero.main addr).operations start).interactions = [] := by
+  unfold Gadgets.IsZero.main
+  rw [Circuit.foldlRange.operations_eq]
+  apply interactions_flatten_empty
+  intro ops h
+  obtain ⟨i, rfl⟩ := List.mem_ofFn.mp h
+  simp [circuit_norm, FormalCircuit.toSubcircuit_interactions, FormalAssertion.toSubcircuit_interactions,
+    Gadgets.IsZeroField.circuit, Gadgets.Equality.main]
+
+omit [Fact (p > 512)] in
+public theorem mask_interactions (n start : Nat) (addr : Var U32 (F p)) :
+    ((maskCircuit n).main addr |>.operations start).interactions = [] := by
+  simp [maskCircuit, masks, test, circuit_norm, FormalCircuit.toSubcircuit_interactions,
+    Gadgets.IsEqual.circuit, Gadgets.IsEqual.main, Gadgets.IsZero.circuit, zero_test_interactions]
+
+public theorem interactions (n offset start : Nat) (range : n < 2^32) (vars : Var (Ports n) (F p)) :
+    (((circuit n offset range).main vars).operations start).interactions = [] := by
+  simp [circuit, main, circuit_norm, FormalCircuit.toSubcircuit_interactions, mask_interactions]
+
 /-- Single i32 load with a runtime base and the instruction's static offset. -/
 @[expose] public def program (offset : Nat) : Fmir.Program :=
   ⟨0, 2, #[⟨[], #[.load offset 0 1], .ret [1]⟩]⟩
@@ -272,5 +302,16 @@ public theorem lower_exec {n : Nat} {candidate : Fmir.Program}
     obtain ⟨range, rfl⟩ := lowered
     rw [offsetOf_eq found]
     exact exec_of_spec range input out valid spec
+
+public theorem lower_interactions {n : Nat} {candidate : Fmir.Program}
+    {c : FormalCircuit (F p) (Ports n) Result} (lowered : lower n candidate = some c)
+    (vars : Var (Ports n) (F p)) (start : Nat) : ((c.main vars).operations start).interactions = [] := by
+  unfold lower at lowered
+  cases found : offsetOf candidate with
+  | none => simp [found] at lowered
+  | some offset =>
+    simp [found] at lowered
+    obtain ⟨range, rfl⟩ := lowered
+    exact interactions n offset start range vars
 
 end Revold.CleanLowering.DynamicLoad

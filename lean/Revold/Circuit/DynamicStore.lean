@@ -186,4 +186,15 @@ public theorem lower_exec {n : Nat} {candidate : Fmir.Program}
     rw [offsetOf_eq found]
     exact exec_of_spec range input out valid spec
 
+public theorem lower_interactions {n : Nat} {candidate : Fmir.Program}
+    {c : FormalCircuit (F p) (Ports n) (Output n)} (lowered : lower n candidate = some c)
+    (vars : Var (Ports n) (F p)) (start : Nat) : ((c.main vars).operations start).interactions = [] := by
+  unfold lower at lowered
+  cases found : offsetOf candidate with
+  | none => simp [found] at lowered
+  | some offset =>
+    simp [found] at lowered
+    obtain ⟨range, rfl⟩ := lowered
+    simp [circuit, main, circuit_norm, FormalCircuit.toSubcircuit_interactions, DynamicLoad.mask_interactions]
+
 end Revold.CleanLowering.DynamicStore
