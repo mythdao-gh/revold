@@ -33,5 +33,6 @@ public import Revold.Theorems.WasmRank
 public import Revold.Theorems.ControlCfg
 public import Revold.Theorems.CompilerSites
 public import Revold.Theorems.TargetFuel
+public import Revold.Theorems.AcyclicFuel
 public import Revold.Theorems.SmirFuel
 public import Revold.Theorems.CallAgreement

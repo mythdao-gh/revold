@@ -1,4 +1,5 @@
 import Revold.Theorems.CompilerSites
+import Revold.Theorems.AcyclicFuel
 
 set_option autoImplicit false
 
@@ -214,5 +215,38 @@ private def smirIndirect (expected : Smir.FuncType) (slot : UInt32) : Smir.Func 
 #guard match Smir.execFunc #[smirIndirect ⟨[], [.i32]⟩ 1, smirStore] 0 4 [] zeroWord with
   | .trap .undefinedElem => true
   | _ => false
+
+-- The switch has a two-visit path and a three-visit path. A checked
+-- static budget must suffice for both, regardless of the runtime selector.
+private def acyclicSwitch (selector : UInt32) : Smir.Func :=
+  { signature := ⟨[], [.i32]⟩, nVals := 1, entry := 0, loopBounds := []
+    blocks := #[⟨[], #[.const32 selector 0], .switch 0 #[1] 2 []⟩,
+                ⟨[], #[], .jmp 2 []⟩,
+                ⟨[], #[.const32 9 0], .ret [0]⟩] }
+
+private def runsWithCheckedBudget (selector : UInt32) : Bool :=
+  let f := acyclicSwitch selector
+  match AcyclicFuel.check f #[2, 1, 0] with
+  | some 6 =>
+    match Smir.execFunc #[f] 0 6 [] zeroWord with
+    | .ret [.i32 9] mem => mem == zeroWord
+    | _ => false
+  | _ => false
+
+#guard runsWithCheckedBudget 0
+#guard runsWithCheckedBudget 1
+#guard (AcyclicFuel.check (acyclicSwitch 1) #[2, 0, 1]).isNone
+#guard (AcyclicFuel.check (acyclicSwitch 1) #[2, 1]).isNone
+#guard (AcyclicFuel.check smirCaller #[1, 0]).isNone
+
+-- An unselected entry must still name a valid destination.
+#guard (AcyclicFuel.check
+  { acyclicSwitch 1 with blocks := (acyclicSwitch 1).blocks.set! 0 ⟨[], #[.const32 1 0], .switch 0 #[3] 2 []⟩ }
+  #[2, 1, 0]).isNone
+
+-- A self-loop is rejected even with loop-bound metadata.
+#guard (AcyclicFuel.check
+  { acyclicSwitch 0 with blocks := #[⟨[], #[], .jmp 0 []⟩], loopBounds := [(0, 1)] }
+  #[0]).isNone
 
 end Revold.Theorems.CompilerRegression
