@@ -53,6 +53,13 @@ checks the full four-byte range of each store and refuses an out-of-bounds
 sequence. The emitted interactions balance, and the output bank decodes
 to the original FMIR program’s final memory.
 
+`ResolveStores.compile` runs the Wasm frontend and resolves constant
+store operands without assuming particular slot numbers. It binds the
+whole initial bank to the instantiated module, including active data
+segments. `compile_correct` proves that the emitted channels balance and
+the output bank matches the Wasm return. This path accepts closed,
+one-tick store-only functions and refuses out-of-bounds stores.
+
 `CleanLowering.CompiledClock` connects a certified tick and entry circuit
 to an accepted Wasm translation. The budget may be inferred for an acyclic
 program or supplied by a state-rank certificate for admitted inputs.

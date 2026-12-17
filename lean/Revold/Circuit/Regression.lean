@@ -1,6 +1,6 @@
 import Revold.Circuit.ClosedAddition32
 import Revold.Circuit.Branch32
-import Revold.Circuit.StaticStores
+import Revold.Circuit.ResolveStores
 import Revold.Circuit.GuardedBranch
 import Clean.Circuit.WitnessGeneration
 
@@ -233,5 +233,24 @@ private def loweredStoreBytes : Option ByteArray := do
   { StaticStores.program staticStores with arms := #[⟨[], (StaticStores.ops staticStores).toArray, .ret [1]⟩] }).isNone
 #guard (StaticStores.lowerProgram channelBank
   ⟨0, 2, #[⟨[], #[.const32 0x12345678 1, .store 1 1 0], .ret []⟩]⟩).isNone
+
+-- Compile actual Wasm. The frontend allocates different slots for each
+-- constant; slot numbers are not part of the constant-store pattern.
+private def storeSource (offset : Nat) : Wasm.Module :=
+  { types := #[⟨[], []⟩]
+    funcs := #[⟨0, #[.i32Const 1, .i32Const 0x12345678, .i32Store offset,
+      .i32Const 2, .i32Const 0x90abcdef, .i32Store 0]⟩]
+    tables := #[], elems := #[], memory := ⟨1, none⟩, globals := #[]
+    data := #[⟨0, #[9, 8, 7, 6, 5, 4], true⟩] }
+
+private def compiledStoreBytes (offset : Nat) : Option (Array UInt8) := do
+  let artifact ← ResolveStores.compile (p := pBabybear) [] (storeSource offset) 0
+  let hint := ProverHint.empty (F pBabybear)
+  let env := (ProverEnvironment.fromArray #[] (fun _ _ => #[]) hint).toEnvironment
+  let bank := DenseBank.decode (artifact.2.2.map (Expression.eval env))
+  some (bank.data.extract 0 7)
+
+#guard compiledStoreBytes 0 == some #[9, 0x78, 0xef, 0xcd, 0xab, 0x90, 0]
+#guard (compiledStoreBytes 65532).isNone
 
 end Revold.CleanLowering.Regression
