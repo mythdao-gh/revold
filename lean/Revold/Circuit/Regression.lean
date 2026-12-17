@@ -3,6 +3,7 @@ import Revold.Circuit.Branch32
 import Revold.Circuit.PrefixBank
 import Revold.Circuit.GuardedBranch
 import Revold.Circuit.GuardedStore
+import Revold.Circuit.DynamicLoad
 import Clean.Circuit.WitnessGeneration
 
 set_option autoImplicit false
@@ -345,5 +346,27 @@ example : ¬zeroGuardBalance (fun t => if t = 0 then channelBank else expectedSn
     native_decide
   rw [ite_eq_right (by decide : (1 : Fin 2) ≠ 0)] at byte
   exact different byte
+
+private def loadedWord (n : Nat) (bank : Vector (F p1009) n) (base : UInt32) (offset : Nat) :
+    Option (Bool × UInt32) := do
+  let c ← DynamicLoad.lower (p := p1009) n (DynamicLoad.program offset)
+  let input : DynamicLoad.Ports n (F p1009) := (U32.fromUInt32 base, bank)
+  let env := CompiledClock.witgenInput c (ProverHint.empty (F p1009)) input
+  let vars : Var (DynamicLoad.Ports n) (F p1009) := varFromOffset (DynamicLoad.Ports n) 0
+  let out := eval env.toEnvironment (c.output vars (size (DynamicLoad.Ports n)))
+  return (out.1 == 1, Addition32.decode out.2)
+
+-- Address 2 is the last valid start. Address 3 has only three bytes left.
+#guard loadedWord 6 #v[9, 8, 7, 6, 5, 4] 1 1 == some (true, 0x04050607)
+#guard loadedWord 6 #v[9, 8, 7, 6, 5, 4] 3 0 == some (false, 0)
+-- A zero word is a successful load, not the failure sentinel.
+#guard loadedWord 4 #v[0, 0, 0, 0] 0 0 == some (true, 0)
+#guard loadedWord 0 #v[] 0 0 == some (false, 0)
+-- Field residues and wrapping effective addresses would both select byte 0 here.
+#guard loadedWord 6 #v[9, 8, 7, 6, 5, 4] 1009 0 == some (false, 0)
+#guard loadedWord 6 #v[9, 8, 7, 6, 5, 4] 0xffffffff 1 == some (false, 0)
+#guard (DynamicLoad.lower (p := p1009) (2^32) (DynamicLoad.program 0)).isNone
+#guard (DynamicLoad.lower (p := p1009) 6
+  ⟨0, 2, #[⟨[], #[.load 0 0 1], .ret [0]⟩]⟩).isNone
 
 end Revold.CleanLowering.Regression

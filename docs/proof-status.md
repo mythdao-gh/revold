@@ -43,6 +43,7 @@ this table honest — a row is `proven` only when its theorem exists and compile
 | FMIR→Clean guarded store | L2↔L3 | `GuardedStore.published_exec`, `packed_witness` | **proven** for one in-bounds static store; sound channel claims and a matching Clean witness |
 | FMIR→Clean single-word bank | L2↔L3 | `CleanLowering.WordStorage.lower_spec` | **proven** for an exact four-byte overwrite and readback; general memory channels remain open |
 | FMIR→Clean dense bank | L2↔L3 | `DenseBank.lower_exec` | **proven** for in-bounds static store/readback with the entire bank exposed; no memory channel yet |
+| FMIR→Clean runtime i32 load | L2↔L3 | `DynamicLoad.lower_exec` | **proven** for one dense-bank load, including the exact out-of-bounds trap |
 | Dense-bank channel balance | L2↔L3 | `BankChannel.timeline_iff`, `timeline_memory`, `timeline_load` | **proven** for finite static store sequences and in-bounds reads from any snapshot |
 | Checked static store sequences | L2↔L3 | `StaticStores.lowerProgram_correct` | **proven** for constant stores with checked capacity; runtime addresses and page tables remain open |
 | Wasm→Clean closed constant stores | L0↔L3 | `ResolveStores.compile_correct` | **proven** for accepted closed store-only functions, with instantiated memory and balanced channels |

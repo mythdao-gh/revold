@@ -32,6 +32,12 @@ any static byte offset with four bytes in bounds, including unaligned
 offsets. It exposes the entire bank at the circuit interface, preserves
 bytes outside the write, and preserves byte normalization.
 
+`DynamicLoad.lower` checks a single FMIR load with a runtime i32 base.
+It scans the dense bank using full-width limb comparisons. The circuit
+returns an exact loaded word when all four bytes fit, or an out-of-bounds
+flag and zero word otherwise. The effective address does not wrap.
+`lower_exec` relates both outcomes to FMIR, with memory unchanged.
+
 `CleanLowering.Clock.unroll` composes a verified tick into a finite Clean
 circuit with a proof of the FMIR trace. `GuardedBranch.scheduled` implements
 a two-arm example: the nonzero arm returns a constant, the zero arm traps
@@ -92,5 +98,5 @@ them. The caller still supplies the circuit’s witness dependency proof.
 This does not supply a general tick emitter or a Rust witness proof.
 
 General guarded arm effects, parameter reads in the Wasm frontend,
-runtime memory addresses, page tables, and wiring storage into the
-compiled clock remain open.
+runtime-address stores, page tables, and wiring storage into the compiled
+clock remain open.
