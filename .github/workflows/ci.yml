@@ -31,7 +31,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: stable
-      - run: cargo test --workspace
+      - run: cargo test --workspace --locked
+        working-directory: rust
 
   hax:
     runs-on: ubuntu-latest
@@ -42,7 +43,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: stable
-      - run: cargo install --locked cargo-hax
+      - run: cargo install --locked cargo-hax --version 0.5.0
       # extraction must keep succeeding: the Rust subset is the hax subset
       - run: cargo hax into lean
         working-directory: rust/revold-compiler
@@ -50,3 +51,5 @@ jobs:
       - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee
         with:
           lake-package-directory: rust/revold-compiler/proofs/lean
+      - name: Check extracted arithmetic against the reference evaluator
+        run: sh hax/check.sh

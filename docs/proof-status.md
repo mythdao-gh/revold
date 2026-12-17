@@ -22,13 +22,14 @@ this table honest — a row is `proven` only when its theorem exists and compile
 | Source resumption rank | L0 | `ResumesAt` (Theorems/WasmRank) | **proven, sorry-free**; strict decrease at structured entry, branches, and fallthrough |
 | Compiler backward completeness (all accepted functions) | L1→L0 | `transFunc_certified`, `transFunc_complete` (Theorems/CompilerSites) | **proven, sorry-free**; matching values or exact trap for each non-timeout execution, from an empty source stack. No assumed simulation or loop bound. |
 | Compiler forward preservation and equivalence | L0↔L1 | `transFunc_preserves`, `transFunc_equiv` (Theorems/CompilerSites) | **proven, sorry-free**; for a source exit at fuel `s`, target fuel `2 * 3^s` suffices |
+| Indexed module translation equivalence | L0↔L1 | `transModule_lookup`, `transModule_equiv` | **proven** for indexed functions in accepted modules |
 | Call-free target fuel accounting | L1 | `Trace.exec`, `Ranked.execFunc` (Theorems/TargetFuel) | **proven, sorry-free**; a certified decreasing rank bounds visits, not inferred from loop metadata |
 | Translated empty Wasm block | L1→L0 | `transFunc_empty_block_complete`, `transFunc_empty_block_runs` (Theorems/Reachability) | **proven, sorry-free**; entry jumps to a distinct join block, returning at fuel 4 |
 | SMIR passes (fold/DCE/CSE) | L1 | per-pass preservation | not started |
 | SMIR→FMIR (inline, mux-loop, unroll) | L1→L2 | composite equivalence | not started |
 | FMIR passes (guard/state simplification) | L2 | per-pass preservation | not started |
 | FMIR→Clean circuit (incl. storage interpretation) | L2→L3 | `Spec_fmir ⇒ FormalCircuit.Spec` | not started |
-| Rust passes ≡ Lean passes (hax) | all | per-pass equivalence | not started |
+| Rust arithmetic ≡ Lean arithmetic (Hax) | L1 | `hax/Arithmetic.lean` | **proven** for wrapping add/sub/mul at both widths; full evaluator and decoder equivalence open |
 | Witness generator satisfies Completeness | L3 | hax-extracted generator | not started |
 | Backend inheritance (Plonky3, R1CS) | L3→L4 | Clean's existing theorems | inherited |
 

@@ -11,7 +11,20 @@ into a Lean package under `rust/<crate>/proofs/lean/`, which is built in CI
    no `impl Trait`, no unbounded loops. If hax rejects it, simplify the Rust —
    do not work around hax.
 2. The generated `proofs/lean/` directories are build artifacts: gitignored,
-   regenerated in CI. Equivalence proofs against the Lean specifications live
-   in `lean/Revold/Theorems/`, not here.
+   regenerated in CI. Cross-package equivalence proofs live here, outside the
+   generated tree. Reference-only proofs live in `lean/Revold/Theorems/`.
 3. `hax-lib 0.5.0` is pinned in `rust/Cargo.toml`; bump deliberately alongside
    `cargo-hax` (see `docs/proof-status.md` for pins).
+
+## Run the arithmetic equivalence check
+
+From the repository root:
+
+```sh
+(cd rust/revold-compiler && cargo hax into lean)
+sh hax/check.sh
+```
+
+`Arithmetic.lean` checks extracted wrapping add, subtract, and multiply at
+both integer widths against `Smir.evalBin`. It does not establish equivalence
+of the whole evaluator or any Wasm decoder.
