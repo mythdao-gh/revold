@@ -359,7 +359,7 @@ private theorem assemble_complete {storeProgram loadProgram : Fmir.Program}
   let b := (transfer store storeVars start claims).operations next
   let c := (load.main (loadAddress, claims 1)).operations next
   have aLen : a.localLength + start = next := (congrArg (· + start) (store.localLength_eq storeVars start)).trans (Nat.add_comm ..)
-  obtain ⟨bLen, bStable, bComplete⟩ := BankChannel.timeline_frame next claims claims
+  obtain ⟨bLen, bStable, bComplete, _⟩ := BankChannel.timeline_frame next claims claims
   have bLen' : b.localLength = 0 := bLen
   have stable : Operations.SubcircuitsConsistent start (a ++ (b ++ c)) := by
     simp only [Operations.SubcircuitsConsistent, Operations.forAll_append, aLen, bLen', Nat.zero_add]
@@ -461,14 +461,54 @@ public abbrev PackedInput (n : Nat) := ProvablePair (DynamicStore.Ports n) U32
   let vars : Var (PackedInput n) (F p) := varFromOffset (PackedInput n) 0
   assemble store load vars.1 vars.2 (banks vars.1.2.1 (store.output vars.1 (size (PackedInput n))).2)
 
-/-- The packed seed discharges both input bindings and input wire bounds.
-The dependency proof for the assembled witness programs remains explicit. -/
+/-- The packed layout supplies the dependency proof for both address scans. -/
+public theorem packed_computable {candidate : Fmir.Program}
+    {store : FormalCircuit (F p) (DynamicStore.Ports n) (DynamicStore.Output n)}
+    {load : FormalCircuit (F p) (DynamicLoad.Ports n) DynamicLoad.Result}
+    (lowered : lower n candidate = some (store, load)) :
+    (packed store load).ComputableWitnesses (size (PackedInput n)) := by
+  let vars : Var (PackedInput n) (F p) := varFromOffset (PackedInput n) 0
+  let start := size (PackedInput n)
+  let next := start + store.localLength vars.1
+  let claims := banks vars.1.2.1 (store.output vars.1 start).2
+  obtain ⟨_, _, _, _, stored, loaded⟩ := lower_parts lowered
+  have reads := CompiledClock.input_reads (F := F p) (Input := PackedInput n) 0 start (by simp [start])
+  have splitInput (env : ProverEnvironment (F p)) : eval env.toEnvironment vars =
+      (eval env.toEnvironment vars.1, eval env.toEnvironment vars.2) :=
+    CircuitType.eval_var_provablePair (M := DynamicStore.Ports n) (N := U32) env.toEnvironment vars
+  have storeReads : ProverEnvironment.OnlyAccessedBelow start
+      (fun env : ProverEnvironment (F p) => eval env.toEnvironment vars.1.1) := by
+    intro env other agree
+    have eq := (splitInput env).symm.trans ((reads env other agree).trans (splitInput other))
+    have first := congrArg (Prod.fst : PackedInput n (F p) → _) eq
+    rw [CircuitType.eval_var_provablePair (M := U32) (N := DenseBank.Ports n),
+      CircuitType.eval_var_provablePair (M := U32) (N := DenseBank.Ports n)] at first
+    exact congrArg (Prod.fst : DynamicStore.Ports n (F p) → _) first
+  have loadReads : ProverEnvironment.OnlyAccessedBelow next
+      (fun env : ProverEnvironment (F p) => eval env.toEnvironment vars.2) := by
+    intro env other agree
+    have eq := reads env other (ProverEnvironment.agreesBelow_of_le agree (Nat.le_add_right ..))
+    exact congrArg (Prod.snd : PackedInput n (F p) → _)
+      ((splitInput env).symm.trans (eq.trans (splitInput other)))
+  have a := DynamicStore.lower_computable stored vars.1 start storeReads
+  have b := BankChannel.timeline_frame next claims claims
+  have c := DynamicLoad.lower_computable loaded (vars.2, claims 1) next loadReads
+  have aLen : ((store.main vars.1).operations start).localLength + start = next :=
+    (congrArg (· + start) (store.localLength_eq vars.1 start)).trans (Nat.add_comm ..)
+  intro env other
+  change Operations.ComputableWitnesses (((store.main vars.1).operations start) ++
+    ((transfer store vars.1 start claims).operations next ++ (load.main (vars.2, claims 1)).operations next)) start env other
+  have bLen : ((transfer store vars.1 start claims).operations next).localLength = 0 := b.1
+  simp only [Operations.ComputableWitnesses, Operations.forAllFlat, Operations.forAll_append,
+    aLen, bLen, Nat.zero_add]
+  exact ⟨a env other, b.2.2.2 env other, c env other⟩
+
+/-- The packed seed discharges input bindings, input bounds and witness dependencies. -/
 public theorem packed_witness {candidate : Fmir.Program}
     {store : FormalCircuit (F p) (DynamicStore.Ports n) (DynamicStore.Output n)}
     {load : FormalCircuit (F p) (DynamicLoad.Ports n) DynamicLoad.Result}
     (lowered : lower n candidate = some (store, load)) (input : PackedInput n (F p)) (hint : ProverHint (F p))
-    (valid : store.Assumptions input.1) (addressValid : input.2.Normalized)
-    (computable : (packed store load).ComputableWitnesses (size (PackedInput n))) :
+    (valid : store.Assumptions input.1) (addressValid : input.2.Normalized) :
     let start := size (PackedInput n)
     let circuit := packed store load
     let ops := circuit.operations start
@@ -509,7 +549,7 @@ public theorem packed_witness {candidate : Fmir.Program}
   have wits : (assemble store load vars.1 vars.2
       (banks vars.1.2.1 (store.output vars.1 init.size).2)).ComputableWitnesses init.size := by
     rw [len]
-    exact computable
+    exact packed_computable lowered
   have result := lower_witness lowered vars.1 input.1 vars.2 input.2 hint init valid addressValid
     storeReads loadReads storeSeed loadSeed wits
   dsimp only at result ⊢

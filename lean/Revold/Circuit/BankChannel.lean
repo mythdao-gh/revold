@@ -425,15 +425,17 @@ public theorem timeline_guarantees (env : Environment (F p)) (offset : Nat)
 public theorem timeline_frame (offset : Nat) (bank claim : Fin k → Vector (Expression (F p)) n) :
     ((timeline bank claim).operations offset).localLength = 0 ∧
       ((timeline bank claim).operations offset).SubcircuitsConsistent offset ∧
-      (∀ env : ProverEnvironment (F p), ConstraintsHold.Completeness env ((timeline bank claim).operations offset)) := by
+      (∀ env : ProverEnvironment (F p), ConstraintsHold.Completeness env ((timeline bank claim).operations offset)) ∧
+      (timeline bank claim).ComputableWitnesses offset := by
   have mapped (xs : List (AbstractInteraction (F p))) :
       Operations.localLength (xs.map Operation.interact) = 0 ∧
-      Operations.SubcircuitsConsistent offset (xs.map Operation.interact) := by
+      Operations.SubcircuitsConsistent offset (xs.map Operation.interact) ∧
+      (∀ env other, Operations.ComputableWitnesses (xs.map Operation.interact) offset env other) := by
     induction xs with
-    | nil => exact ⟨rfl, trivial⟩
+    | nil => exact ⟨rfl, trivial, fun _ _ => trivial⟩
     | cons i xs ih =>
       simpa only [List.map_cons, Operations.localLength, Operations.SubcircuitsConsistent,
-        Operations.forAll, true_and] using ih
+        Operations.ComputableWitnesses, Operations.forAllFlat, Operations.forAll, true_and] using ih
   let ps := (List.ofFn fun t => (messages (t.val : F p) (bank t)).map (fun m => (channel.pushed m).toRaw)).flatten
   let qs := (List.ofFn fun t => (messages (t.val : F p) (claim t)).map (fun m => (channel.pulled m).toRaw)).flatten
   have ops : (timeline bank claim).operations offset = (ps ++ qs).map Operation.interact := by
@@ -441,7 +443,11 @@ public theorem timeline_frame (offset : Nat) (bank claim : Fin k → Vector (Exp
       List.map_map, Function.comp_def]
   have good := timeline_guarantees (bank := bank) (claim := claim) (offset := offset)
   rw [ops] at good ⊢
-  refine ⟨(mapped _).1, (mapped _).2, fun env => ?_⟩
+  refine ⟨(mapped _).1, (mapped _).2.1, (fun env => ?_), ?_⟩
+  swap
+  · unfold Circuit.ComputableWitnesses
+    rw [ops]
+    exact (mapped _).2.2
   generalize ps ++ qs = xs at good ⊢
   specialize good env.toEnvironment
   induction xs with

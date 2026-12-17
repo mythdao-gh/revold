@@ -197,4 +197,22 @@ public theorem lower_interactions {n : Nat} {candidate : Fmir.Program}
     obtain ⟨range, rfl⟩ := lowered
     simp [circuit, main, circuit_norm, FormalCircuit.toSubcircuit_interactions, DynamicLoad.mask_interactions]
 
+public theorem lower_computable {n : Nat} {candidate : Fmir.Program}
+    {c : FormalCircuit (F p) (Ports n) (Output n)} (lowered : lower n candidate = some c)
+    (vars : Var (Ports n) (F p)) (start : Nat)
+    (reads : ProverEnvironment.OnlyAccessedBelow start
+      (fun env : ProverEnvironment (F p) => eval env.toEnvironment vars.1)) :
+    (c.main vars).ComputableWitnesses start := by
+  unfold lower at lowered
+  cases found : offsetOf candidate with
+  | none => simp [found] at lowered
+  | some offset =>
+    simp [found] at lowered
+    obtain ⟨range, rfl⟩ := lowered
+    intro env other
+    have dep := DynamicLoad.mask_computable n start vars.1 reads env other
+    simpa only [circuit, main, Circuit.operations, circuit_norm, Operations.ComputableWitnesses,
+      Operations.forAllFlat, FormalCircuit.toSubcircuit, Operations.forAll_toFlat_iff,
+      Operations.toNested_toFlat] using dep
+
 end Revold.CleanLowering.DynamicStore

@@ -42,6 +42,65 @@ entry is a sentinel so that even an empty bank uses a nonempty scan. -/
     intro i
     trivial
 
+omit [Fact (p > 512)] in
+private theorem zeroComputable (start : Nat) (addr : Var U32 (F p))
+    (reads : ProverEnvironment.OnlyAccessedBelow start
+      (fun env : ProverEnvironment (F p) => eval env.toEnvironment addr)) :
+    (Gadgets.IsZero.main addr).ComputableWitnesses start := by
+  intro env other
+  unfold Operations.ComputableWitnesses Operations.forAllFlat Gadgets.IsZero.main
+  rw [Circuit.foldlRange.forAll]
+  intro i
+  simp only [circuit_norm, FormalCircuit.toSubcircuit, Gadgets.IsZeroField.circuit, Operations.toFlat, FlatOperation.forAll]
+  have limb (k : Nat) (hk : start ≤ k) (same : ProverEnvironment.AgreesBelow k env other) :
+      Expression.eval env.toEnvironment (toElements (M := U32) addr)[i.val] =
+        Expression.eval other.toEnvironment (toElements (M := U32) addr)[i.val] := by
+    have eq := reads env other (ProverEnvironment.agreesBelow_of_le same hk)
+    dsimp only at eq
+    rw [ProvableType.getElem_eval_toElements, ProvableType.getElem_eval_toElements, eq]
+  refine ⟨?_, ?_, ?_⟩
+  · intro agree
+    have same := limb _ (by omega) agree
+    have invEq {x y : F p} (dx : Decidable (x = 0)) (dy : Decidable (y = 0)) (h : x = y) :
+        (if @decide (x = 0) dx = true then (0 : F p) else x⁻¹) =
+          (if @decide (y = 0) dy = true then (0 : F p) else y⁻¹) := by
+      subst y
+      rw [Subsingleton.elim dx dy]
+    exact congrArg (fun x : F p => #[x]) (invEq _ _ same)
+  · intro agree
+    rw [limb _ (by omega) agree, agree _ (by omega)]
+  · simp [FormalAssertion.toSubcircuit, Gadgets.Equality.main, circuit_norm, Operations.toFlat,
+      FlatOperation.forAll, Circuit.forEach]
+
+omit [Fact (p > 512)] in
+/-- Address comparison witnesses depend only on the input and earlier local wires. -/
+public theorem mask_computable (n start : Nat) (addr : Var U32 (F p))
+    (reads : ProverEnvironment.OnlyAccessedBelow start
+      (fun env : ProverEnvironment (F p) => eval env.toEnvironment addr)) :
+    ((maskCircuit n).main addr).ComputableWitnesses start := by
+  intro env other
+  unfold Operations.ComputableWitnesses Operations.forAllFlat
+  change Operations.forAll start _ ((masks n addr).operations start)
+  unfold masks
+  rw [Circuit.mapFinRange.forAll]
+  intro j
+  simp only [test, circuit_norm, FormalCircuit.toSubcircuit, Gadgets.IsEqual.circuit, Gadgets.IsEqual.main]
+  rw [Operations.forAll_toFlat_iff]
+  apply zeroComputable _ _ _ env other
+  intro e e' agree
+  have same := reads e e' (ProverEnvironment.agreesBelow_of_le agree (Nat.le_add_right ..))
+  dsimp only at same ⊢
+  rw [ProvableType.ext_iff]
+  intro i hi
+  rw [← ProvableType.getElem_eval_toElements, ← ProvableType.getElem_eval_toElements]
+  simp only [ProvableType.toElements_fromElements, Gadgets.IsEqual.diffs, Vector.getElem_mapFinRange,
+    circuit_norm]
+  have atLimb (x : Var U32 (F p)) (ev : Environment (F p)) :
+      Expression.eval ev (toElements (M := U32) x)[i] = (toElements (M := U32) (eval ev x : U32 (F p)))[i] :=
+    ProvableType.getElem_eval_toElements (α := U32) x i hi
+  rw [atLimb, atLimb, atLimb, atLimb, same,
+    ProvableType.eval_const (α := U32), ProvableType.eval_const (α := U32)]
+
 /-- Sum weighted values only for candidates whose entire word fits. -/
 @[expose] public def maskedSum {α : Type} [Zero α] [Add α] [Mul α] {n : Nat}
     (offset : Nat) (bits : Vector α (n + 1)) (f : (i : Fin (n + 1)) → i.val + offset + 4 ≤ n → α) : α :=
@@ -313,5 +372,23 @@ public theorem lower_interactions {n : Nat} {candidate : Fmir.Program}
     simp [found] at lowered
     obtain ⟨range, rfl⟩ := lowered
     exact interactions n offset start range vars
+
+public theorem lower_computable {n : Nat} {candidate : Fmir.Program}
+    {c : FormalCircuit (F p) (Ports n) Result} (lowered : lower n candidate = some c)
+    (vars : Var (Ports n) (F p)) (start : Nat)
+    (reads : ProverEnvironment.OnlyAccessedBelow start
+      (fun env : ProverEnvironment (F p) => eval env.toEnvironment vars.1)) :
+    (c.main vars).ComputableWitnesses start := by
+  unfold lower at lowered
+  cases found : offsetOf candidate with
+  | none => simp [found] at lowered
+  | some offset =>
+    simp [found] at lowered
+    obtain ⟨range, rfl⟩ := lowered
+    intro env other
+    have dep := mask_computable n start vars.1 reads env other
+    simpa only [circuit, main, Circuit.operations, circuit_norm, Operations.ComputableWitnesses,
+      Operations.forAllFlat, FormalCircuit.toSubcircuit, Operations.forAll_toFlat_iff,
+      Operations.toNested_toFlat] using dep
 
 end Revold.CleanLowering.DynamicLoad
