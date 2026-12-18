@@ -5,6 +5,7 @@ import Revold.Theorems.AcyclicPipeline
 import Revold.Theorems.Countdown
 import Revold.Theorems.ModuleFuel
 import Revold.Theorems.Relocate
+import Revold.Theorems.InlineLeaf
 import Revold.Fmir.Indirect
 import Revold.Theorems.ScheduledPipeline
 
@@ -412,6 +413,35 @@ private def relocatedTwice (firstType : Smir.Ty) (mem : ByteArray) : Smir.Res :=
 #guard match relocatedTwice .i64 default with
   | .trap .outOfBounds => true
   | _ => false
+
+-- Exercise the actual inliner, preserving live caller arguments and the
+-- callee's store through the caller's continuation.
+private def runInlined (callee : Smir.Func) (mem : ByteArray) : Option Smir.Res := do
+  let continuation := smirCaller.blocks[1]!
+  let caller : Smir.Func := { smirCaller with
+    signature := ⟨List.replicate 5 .i32, [.i32, .i32]⟩
+    nVals := 5
+    blocks := smirCaller.blocks.set! 1 { continuation with term := .ret [3, 4] } }
+  let p ← Fmir.InlineLeaf.lower #[caller, callee] 0
+  some (Fmir.exec p 2 [.i32 11, .i32 22, .i32 33, .i32 44, .i32 55] mem)
+
+#guard match runInlined smirStore zeroWord with
+  | some (.ret [.i32 14, .i32 55] mem) => mem.data == #[7, 0, 0, 0]
+  | _ => false
+
+#guard match runInlined { smirStore with signature := ⟨[], [.i64]⟩ } zeroWord with
+  | some (.trap .unreachable) => true
+  | _ => false
+
+#guard match runInlined smirStore ⟨#[]⟩ with
+  | some (.trap .outOfBounds) => true
+  | _ => false
+
+-- Both instruction destinations and return operands must fit the callee frame.
+#guard (runInlined { smirStore with nVals := 11 } zeroWord).isNone
+#guard (runInlined { smirStore with blocks := #[⟨[], #[], .ret [12]⟩] } zeroWord).isNone
+#guard (Fmir.InlineLeaf.lower #[smirCaller] 0).isNone
+#guard (Fmir.InlineLeaf.lower #[callTwice, smirStore] 0).isNone
 
 -- Slot resolution has priority over reading arguments. Slot 0 takes a
 -- typed edge; invalid slots trap even if the supplied argument is missing.
