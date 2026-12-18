@@ -2,6 +2,7 @@ module
 
 public import Revold.Smir.Relocate
 public import Revold.Theorems.Cfg
+public import Revold.Fmir.Run
 
 set_option autoImplicit false
 
@@ -161,5 +162,30 @@ public theorem returnValues (before after : Array Value) (st : St) (vals : List 
   | cons id rest ih =>
     simp only [List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at checked
     simp only [List.map_cons, readSlot before after st id checked.1, ih checked.2]
+
+/-- A one-arm FMIR step with a relocated return transfer has exactly the
+same observable result as the original body: errors remain traps, while a
+successful body returns the relocated values and shared memory. -/
+public theorem returnStep (before after : Array Value) (st : St) (body : Array Instr)
+    (vals : List ValId) (checked : Smir.Relocate.fits st.env.size body = true)
+    (results : vals.all (fun id => id < st.env.size) = true) :
+    Revold.Fmir.step #[⟨[], body.map (Smir.Relocate.instr before.size),
+      .ret (vals.map (before.size + ·))⟩] 0 (embed before after st) =
+      match runInstrsFrom st body 0 with
+      | .error t => Revold.Fmir.Step.trap t
+      | .ok next => Revold.Fmir.Step.ret (vals.map (fun id => next.env[id]?.getD (.i32 0))) next.mem := by
+  let arm : Revold.Fmir.Arm :=
+    ⟨[], body.map (Smir.Relocate.instr before.size), .ret (vals.map (before.size + ·))⟩
+  change Revold.Fmir.step #[arm] 0 (embed before after st) = _
+  unfold Revold.Fmir.step
+  rw [show (#[arm] : Array Fmir.Arm)[0]? = some arm from rfl]
+  dsimp only [arm]
+  rw [runInstrs before after body st checked]
+  cases ran : runInstrsFrom st body 0 with
+  | error t => rfl
+  | ok next =>
+    have size := runInstrs_size body st next ran
+    simp only [Except.map, embed_mem]
+    rw [returnValues before after next vals (by rwa [size])]
 
 end Revold.Theorems.Relocate
