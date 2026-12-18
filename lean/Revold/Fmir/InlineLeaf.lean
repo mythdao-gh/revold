@@ -7,13 +7,15 @@ set_option autoImplicit false
 
 namespace Revold.Fmir.InlineLeaf
 
-open Smir (Block Instr Func Res ValId Ty)
+open Smir (Instr Func ValId Ty)
 
-/-- One nullary direct call followed by a return block. The callee also has
+/-- One direct call followed by a return block. The callee also has
 one return block. This is the first splice supported by the inliner. -/
 public structure Site where
   callerSlots : Nat
   calleeSlots : Nat
+  args : List ValId
+  paramTypes : List Ty
   calleeOps : Array Instr
   calleeResults : List ValId
   resultTypes : List Ty
@@ -22,17 +24,21 @@ public structure Site where
   results : List ValId
 
 @[expose] public def Site.check (s : Site) : Bool :=
+  s.args.all (· < s.callerSlots) &&
+  decide (s.args.length = s.paramTypes.length ∧ s.paramTypes.length ≤ s.calleeSlots) &&
   Smir.Relocate.fits s.calleeSlots s.calleeOps &&
   s.calleeResults.all (· < s.calleeSlots) &&
   s.dsts.all (· < s.callerSlots) && decide (s.dsts.Nodup ∧ s.dsts.length = s.resultTypes.length) &&
   Smir.Relocate.fits s.callerSlots s.continuationOps && s.results.all (· < s.callerSlots)
 
-/-- The callee occupies the suffix of the dispatcher frame. The return
-edge binds the caller's destinations before entering the continuation. -/
+/-- Separate typed edges initialize the callee and transfer the results.
+The callee occupies the suffix of the dispatcher frame. -/
 @[expose] public def Site.emit (s : Site) : Program :=
   ⟨0, s.callerSlots + s.calleeSlots, #[
-    ⟨[], s.calleeOps.map (Smir.Relocate.instr s.callerSlots),
-      .jump 1 (s.calleeResults.map (s.callerSlots + ·))⟩,
+    ⟨[], #[], .jump 1 s.args⟩,
+    ⟨((List.range s.paramTypes.length).map (s.callerSlots + ·)).zip s.paramTypes,
+      s.calleeOps.map (Smir.Relocate.instr s.callerSlots),
+      .jump 2 (s.calleeResults.map (s.callerSlots + ·))⟩,
     ⟨s.dsts.zip s.resultTypes, s.continuationOps, .ret s.results⟩]⟩
 
 /-- Recognize the source shape from the actual SMIR module, not from a
@@ -40,14 +46,13 @@ caller-provided claim about what its blocks contain. -/
 @[expose] public def inspect (funcs : Array Func) (fid : Smir.FuncId) : Option Site := do
   let caller ← funcs[fid]?
   let 0 := caller.entry | none
-  let [⟨[], ops, .call calleeId [] dsts 1 []⟩, ⟨[], continuationOps, .ret results⟩] :=
+  let [⟨[], ops, .call calleeId args dsts 1 []⟩, ⟨[], continuationOps, .ret results⟩] :=
     caller.blocks.toList | none
   if !ops.isEmpty then none else do
     let callee ← funcs[calleeId]?
     let 0 := callee.entry | none
-    let [] := callee.signature.params | none
     let [⟨[], body, .ret values⟩] := callee.blocks.toList | none
-    return ⟨caller.nVals, callee.nVals, body, values, callee.signature.results,
+    return ⟨caller.nVals, callee.nVals, args, callee.signature.params, body, values, callee.signature.results,
       dsts, continuationOps, results⟩
 
 @[expose] public def lower (funcs : Array Func) (fid : Smir.FuncId) : Option Program := do

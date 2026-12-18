@@ -55,12 +55,14 @@ results in the caller prefix and carries forward the callee’s final memory. A
 body trap takes precedence over result validation. This lemma does not yet
 initialize frames or emit the full call-site rewrite.
 
-`Fmir.InlineLeaf.lower` recognizes one nullary direct call to a single return
-block, followed by a single caller return block. It initializes a separate
-callee frame in the dispatcher and checks every accessed slot.
-`InlineLeaf.lower_exec` proves exact agreement with the SMIR executor at two
-FMIR ticks and four SMIR fuel units when the entry arguments fit the caller
-frame. Other call shapes are refused by this pass.
+`Fmir.InlineLeaf.lower` recognizes one direct call to a single return block,
+followed by a single caller return block. The entry edge reads caller
+arguments in order, checks their types, and initializes the separate callee
+frame. The return edge binds the results back into the caller frame. The pass
+checks every accessed slot and refuses other call shapes.
+`InlineLeaf.lower_exec` proves exact agreement with the SMIR executor at
+three FMIR ticks and four SMIR fuel units when the entry arguments fit the
+caller frame.
 
 ## Finite schedule
 

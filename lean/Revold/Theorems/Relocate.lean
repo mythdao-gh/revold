@@ -213,6 +213,16 @@ private theorem readResults (before after : Array Value) (st : St) (ids : List V
       Array.getElem?_eq_getElem checked.1, ih checked.2]
     rfl
 
+/-- Argument reads in a frame's prefix ignore all appended slots. -/
+public theorem readPrefix (st : St) (after : Array Value) (ids : List ValId)
+    (checked : ids.all (· < st.env.size) = true) :
+    ids.mapM (fun id => (st.env ++ after)[id]?) = ids.mapM (fun id => st.env[id]?) := by
+  induction ids with
+  | nil => rfl
+  | cons id ids ih =>
+    simp only [List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at checked
+    simp only [List.mapM_cons, Array.getElem?_append_left checked.1, ih checked.2]
+
 private theorem writePrefix (before after : Array Value) (callee : St)
     (writes : List (ValId × Value)) (room : ∀ w ∈ writes, w.1 < before.size) :
     writes.foldl (fun (e : Array Value) w => e.setIfInBounds w.1 w.2) (embed before after callee).env =
@@ -252,6 +262,44 @@ public theorem bindPrefix (before after : Array Value) (callee : St)
   · have wrote := writePrefix before after callee (dsts.zip vals) (fun w hw =>
       inside w.1 (List.of_mem_zip hw).1)
     exact congrArg (fun env => some (⟨env, callee.mem⟩ : St)) wrote
+  · rfl
+
+private theorem writeFrame (before after : Array Value) (st : St)
+    (writes : List (ValId × Value)) (room : ∀ w ∈ writes, w.1 < st.env.size) :
+    writes.foldl (fun (e : Array Value) w => e.setIfInBounds (before.size + w.1) w.2)
+        (embed before after st).env =
+      (embed before after { st with env := writes.foldl (fun e w => e.setIfInBounds w.1 w.2) st.env }).env := by
+  induction writes generalizing st with
+  | nil => rfl
+  | cons w rest ih =>
+    have written := congrArg St.env (writeSlot before after st w.1 w.2 (room w List.mem_cons_self))
+    dsimp only at written
+    simp only [List.foldl_cons]
+    rw [written]
+    apply ih
+    intro p hp
+    simpa only [Array.size_setIfInBounds] using room p (List.mem_cons_of_mem _ hp)
+
+/-- Binding relocated destinations changes only the designated frame. -/
+public theorem bindFrame (before after : Array Value) (st : St) (dsts : List ValId)
+    (vals : List Value) (room : dsts.all (· < st.env.size) = true) :
+    bindDsts (embed before after st) (dsts.map (before.size + ·)) vals =
+      (bindDsts st dsts vals).map (embed before after) := by
+  have inside : ∀ id ∈ dsts, id < st.env.size := fun id hi =>
+    decide_eq_true_eq.mp (List.all_eq_true.mp room id hi)
+  have targetRoom : (dsts.map (before.size + ·)).all (· < (embed before after st).env.size) = true := by
+    apply List.all_eq_true.mpr
+    intro id hi
+    obtain ⟨idx, mem, rfl⟩ := List.mem_map.mp hi
+    apply decide_eq_true
+    simp only [embed, Array.size_append]
+    exact Nat.lt_of_lt_of_le (Nat.add_lt_add_left (inside idx mem) _) (Nat.le_add_right ..)
+  simp only [bindDsts, room, targetRoom, Bool.and_true, List.length_map]
+  split
+  · rw [List.zip_map_left]
+    simp only [List.foldl_map, Option.map_some]
+    exact congrArg (fun env => some (⟨env, st.mem⟩ : St))
+      (writeFrame before after st (dsts.zip vals) (fun w hw => inside w.1 (List.of_mem_zip hw).1))
   · rfl
 
 /-- The return edge reads all results before writing caller slots, checks

@@ -423,7 +423,7 @@ private def runInlined (callee : Smir.Func) (mem : ByteArray) : Option Smir.Res 
     nVals := 5
     blocks := smirCaller.blocks.set! 1 { continuation with term := .ret [3, 4] } }
   let p ← Fmir.InlineLeaf.lower #[caller, callee] 0
-  some (Fmir.exec p 2 [.i32 11, .i32 22, .i32 33, .i32 44, .i32 55] mem)
+  some (Fmir.exec p 3 [.i32 11, .i32 22, .i32 33, .i32 44, .i32 55] mem)
 
 #guard match runInlined smirStore zeroWord with
   | some (.ret [.i32 14, .i32 55] mem) => mem.data == #[7, 0, 0, 0]
@@ -442,6 +442,34 @@ private def runInlined (callee : Smir.Func) (mem : ByteArray) : Option Smir.Res 
 #guard (runInlined { smirStore with blocks := #[⟨[], #[], .ret [12]⟩] } zeroWord).isNone
 #guard (Fmir.InlineLeaf.lower #[smirCaller] 0).isNone
 #guard (Fmir.InlineLeaf.lower #[callTwice, smirStore] 0).isNone
+
+-- Typed call arguments can be reordered or repeated; unused callee slots
+-- start at zero even when every caller slot is occupied.
+private def runTypedLeaf (args : List Smir.Value) (callArgs : List Smir.ValId := [1, 0, 1]) :
+    Option Smir.Res := do
+  let caller : Smir.Func := { smirCaller with
+    signature := ⟨[.i32, .i32], [.i32, .i32, .i32, .i32, .i32]⟩
+    nVals := 5
+    blocks := #[⟨[], #[], .call 1 callArgs [2, 3, 4] 1 []⟩,
+                ⟨[], #[], .ret [0, 1, 2, 3, 4]⟩] }
+  let callee : Smir.Func := { smirStore with
+    signature := ⟨[.i32, .i32, .i32], [.i32, .i32, .i32]⟩
+    nVals := 4
+    blocks := #[⟨[], #[.bin .add 0 2 0], .ret [0, 1, 3]⟩] }
+  let p ← Fmir.InlineLeaf.lower #[caller, callee] 0
+  some (Fmir.exec p 3 args zeroWord)
+
+#guard match runTypedLeaf [.i32 11, .i32 4, .i32 99, .i32 99, .i32 99] with
+  | some (.ret [.i32 11, .i32 4, .i32 8, .i32 11, .i32 0] mem) => mem == zeroWord
+  | _ => false
+
+#guard match runTypedLeaf [.i32 11, .i64 4] with
+  | some (.trap .unreachable) => true
+  | _ => false
+
+-- Slot 5 is valid in the combined frame but must not be read as a caller argument.
+#guard (runTypedLeaf [] [5, 0, 1]).isNone
+#guard (runTypedLeaf [] [1, 0]).isNone
 
 -- Slot resolution has priority over reading arguments. Slot 0 takes a
 -- typed edge; invalid slots trap even if the supplied argument is missing.
