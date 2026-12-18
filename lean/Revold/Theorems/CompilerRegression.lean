@@ -441,7 +441,59 @@ private def runInlined (callee : Smir.Func) (mem : ByteArray) : Option Smir.Res 
 #guard (runInlined { smirStore with nVals := 11 } zeroWord).isNone
 #guard (runInlined { smirStore with blocks := #[⟨[], #[], .ret [12]⟩] } zeroWord).isNone
 #guard (Fmir.InlineLeaf.lower #[smirCaller] 0).isNone
-#guard (Fmir.InlineLeaf.lower #[callTwice, smirStore] 0).isNone
+/-- The second invocation must see the first store, but not the first
+invocation's local slot 3, which must start at zero again. -/
+private def twiceLeaf : Smir.Func :=
+  { smirStore with
+    nVals := 4
+    blocks := #[⟨[], leafOps ++ #[.bin .add 1 3 1, .const32 10 3], .ret [1]⟩] }
+
+private def twiceCaller : Smir.Func :=
+  { callTwice with
+    signature := ⟨[], [.i32, .i32]⟩
+    blocks := callTwice.blocks.set! 2 ⟨[], #[], .ret [0, 1]⟩ }
+
+private def runTwiceLeaf (mem : ByteArray) : Option Smir.Res := do
+  let p ← Fmir.InlineLeaf.lower #[twiceCaller, twiceLeaf] 0
+  if p.arms.size != 5 || p.nVals != twiceCaller.nVals + 2 * twiceLeaf.nVals then none
+  else some (Fmir.exec p p.arms.size [] mem)
+
+#guard match runTwiceLeaf zeroWord with
+  | some (.ret [.i32 1, .i32 2] mem) => mem.data == #[2, 0, 0, 0]
+  | _ => false
+
+#guard match runTwiceLeaf ⟨#[]⟩ with
+  | some (.trap .outOfBounds) => true
+  | _ => false
+
+#guard (Fmir.InlineLeaf.lower #[callTwice, { smirStore with entry := 1 }] 0).isNone
+#guard (Fmir.InlineLeaf.lower #[{ callTwice with
+  blocks := callTwice.blocks.set! 0 ⟨[], #[], .call 1 [] [0] 2 []⟩ }, twiceLeaf] 0).isNone
+#guard (Fmir.InlineLeaf.lower #[{ callTwice with
+  blocks := callTwice.blocks.set! 0 ⟨[], #[], .call 0 [] [0] 1 []⟩ }, twiceLeaf] 0).isNone
+
+-- Each call receives an argument freshly computed by its own caller block.
+-- With divisor zero in the second block, the exact second trap survives.
+private def runChainedArgs (second : UInt32) : Option Smir.Res := do
+  let caller : Smir.Func := { twiceCaller with
+    nVals := 4
+    blocks := #[⟨[], #[.const32 4 2], .call 1 [2] [0] 1 []⟩,
+                ⟨[], #[.const32 second 3, .bin .sub 0 3 2], .call 1 [2] [1] 2 []⟩,
+                ⟨[], #[], .ret [0, 1]⟩] }
+  let callee : Smir.Func := { twiceLeaf with
+    signature := ⟨[.i32], [.i32]⟩
+    nVals := 3
+    blocks := #[⟨[], #[.const32 20 1, .bin (.divU true) 1 0 2], .ret [2]⟩] }
+  let p ← Fmir.InlineLeaf.lower #[caller, callee] 0
+  some (Fmir.exec p p.arms.size [] zeroWord)
+
+#guard match runChainedArgs 1 with
+  | some (.ret [.i32 5, .i32 5] mem) => mem == zeroWord
+  | _ => false
+
+#guard match runChainedArgs 5 with
+  | some (.trap .divByZero) => true
+  | _ => false
 
 -- Typed call arguments can be reordered or repeated; unused callee slots
 -- start at zero even when every caller slot is occupied.
