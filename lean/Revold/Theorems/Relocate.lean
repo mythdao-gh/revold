@@ -188,4 +188,117 @@ public theorem returnStep (before after : Array Value) (st : St) (body : Array I
     simp only [Except.map, embed_mem]
     rw [returnValues before after next vals (by rwa [size])]
 
+private theorem readResults (before after : Array Value) (st : St) (ids : List ValId)
+    (checked : ids.all (fun id => id < st.env.size) = true) :
+    (ids.map (before.size + ·)).mapM (fun id => (embed before after st).env[id]?) =
+      some (ids.map (fun id => st.env[id]?.getD (.i32 0))) := by
+  induction ids with
+  | nil => rfl
+  | cons id rest ih =>
+    simp only [List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at checked
+    simp only [List.map_cons, List.mapM_cons, readSlot before after st id checked.1,
+      Array.getElem?_eq_getElem checked.1, ih checked.2]
+    rfl
+
+private theorem writePrefix (before after : Array Value) (callee : St)
+    (writes : List (ValId × Value)) (room : ∀ w ∈ writes, w.1 < before.size) :
+    writes.foldl (fun (e : Array Value) w => e.setIfInBounds w.1 w.2) (embed before after callee).env =
+      (embed (writes.foldl (fun e w => e.setIfInBounds w.1 w.2) before) after callee).env := by
+  induction writes generalizing before with
+  | nil => rfl
+  | cons w rest ih =>
+    have inside := room w List.mem_cons_self
+    have outer : w.1 < (before ++ callee.env).size := by
+      rw [Array.size_append]
+      exact Nat.lt_of_lt_of_le inside (Nat.le_add_right ..)
+    simp only [List.foldl_cons]
+    have written : (embed before after callee).env.setIfInBounds w.1 w.2 =
+        (embed (before.setIfInBounds w.1 w.2) after callee).env := by
+      simp only [embed, Array.setIfInBounds_append_left outer, Array.setIfInBounds_append_left inside]
+    rw [written]
+    apply ih
+    intro p hp
+    simpa only [Array.size_setIfInBounds] using room p (List.mem_cons_of_mem _ hp)
+
+/-- Binding into the caller prefix preserves both the callee frame and the
+suffix. The length check is retained on both sides. -/
+public theorem bindPrefix (before after : Array Value) (callee : St)
+    (dsts : List ValId) (vals : List Value) (room : dsts.all (fun id => id < before.size) = true) :
+    bindDsts (embed before after callee) dsts vals =
+      (bindDsts ⟨before, callee.mem⟩ dsts vals).map (fun st => embed st.env after callee) := by
+  have inside : ∀ id ∈ dsts, id < before.size := fun id hi =>
+    decide_eq_true_eq.mp (List.all_eq_true.mp room id hi)
+  have targetRoom : dsts.all (fun id => id < (embed before after callee).env.size) = true := by
+    apply List.all_eq_true.mpr
+    intro id hi
+    apply decide_eq_true
+    simp only [embed, Array.size_append]
+    exact Nat.lt_of_lt_of_le (inside id hi) (Nat.le_trans (Nat.le_add_right ..) (Nat.le_add_right ..))
+  simp only [bindDsts, room, targetRoom, Bool.and_true]
+  split
+  · have wrote := writePrefix before after callee (dsts.zip vals) (fun w hw =>
+      inside w.1 (List.of_mem_zip hw).1)
+    exact congrArg (fun env => some (⟨env, callee.mem⟩ : St)) wrote
+  · rfl
+
+/-- The return edge reads all results before writing caller slots, checks
+result types, and uses the callee's final shared memory. -/
+public theorem bindResults (before after : Array Value) (callee : St)
+    (ids dsts : List ValId) (types : List Ty)
+    (reads : ids.all (fun id => id < callee.env.size) = true)
+    (room : dsts.all (fun id => id < before.size) = true)
+    (unique : dsts.Nodup) (arity : dsts.length = types.length) :
+    bindArgs (dsts.zip types) (ids.map (before.size + ·)) (embed before after callee) =
+      let vals := ids.map (fun id => callee.env[id]?.getD (.i32 0))
+      if vals.map Value.ty = types then
+        (bindDsts ⟨before, callee.mem⟩ dsts vals).map (fun st => embed st.env after callee)
+      else none := by
+  have fstZip : (dsts.zip types).map Prod.fst = dsts := by
+    simp [List.map_fst_zip, arity]
+  have sndZip : (dsts.zip types).map Prod.snd = types := by
+    simp [List.map_snd_zip, arity]
+  simp only [bindArgs, readResults before after callee ids reads, fstZip, sndZip, unique, and_true]
+  let vals := ids.map (fun id => callee.env[id]?.getD (.i32 0))
+  change (if vals.map Value.ty = types then bindDsts (embed before after callee) dsts vals else none) = _
+  rw [bindPrefix before after callee dsts vals room]
+
+/-- The relocated body jumps to a typed landing arm with the caller's
+results bound. A failing body or result-type check never enters that arm. -/
+public theorem jumpStep (before after : Array Value) (callee : St)
+    (body : Array Instr) (ids dsts : List ValId) (types : List Ty)
+    (arms : Array Fmir.Arm) (pc landing : BlockId) (entry exit : Fmir.Arm)
+    (found : arms[pc]? = some entry) (foundExit : arms[landing]? = some exit)
+    (ops : entry.ops = body.map (Smir.Relocate.instr before.size))
+    (transfer : entry.transfer = .jump landing (ids.map (before.size + ·)))
+    (params : exit.params = dsts.zip types)
+    (checked : Smir.Relocate.fits callee.env.size body = true)
+    (reads : ids.all (fun id => id < callee.env.size) = true)
+    (room : dsts.all (fun id => id < before.size) = true)
+    (unique : dsts.Nodup) (arity : dsts.length = types.length) :
+    Fmir.step arms pc (embed before after callee) =
+      match runInstrsFrom callee body 0 with
+      | .error t => .trap t
+      | .ok next =>
+        let vals := ids.map (fun id => next.env[id]?.getD (.i32 0))
+        if vals.map Value.ty = types then
+          match bindDsts ⟨before, next.mem⟩ dsts vals with
+          | some bound => .next landing (embed bound.env after next)
+          | none => .trap .unreachable
+        else .trap .unreachable := by
+  unfold Fmir.step
+  rw [found]
+  dsimp only
+  rw [ops, transfer, runInstrs before after body callee checked]
+  cases ran : runInstrsFrom callee body 0 with
+  | error t => rfl
+  | ok next =>
+    have size := runInstrs_size body callee next ran
+    simp only [Except.map, Fmir.jump, foundExit, Option.bind_some, params]
+    rw [bindResults before after next ids dsts types (by rwa [size]) room unique arity]
+    dsimp only
+    by_cases typed : (ids.map (fun id => next.env[id]?.getD (.i32 0))).map Value.ty = types
+    · rw [ite_eq_left typed, ite_eq_left typed]
+      cases bindDsts (⟨before, next.mem⟩ : St) dsts (ids.map (fun id => next.env[id]?.getD (.i32 0))) <;> rfl
+    · rw [ite_eq_right typed, ite_eq_right typed]
+
 end Revold.Theorems.Relocate

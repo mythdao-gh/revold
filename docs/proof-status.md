@@ -33,6 +33,7 @@ this table honest — a row is `proven` only when its theorem exists and compile
 | Translated empty Wasm block | L1→L0 | `transFunc_empty_block_complete`, `transFunc_empty_block_runs` (Theorems/Reachability) | **proven, sorry-free**; entry jumps to a distinct join block, returning at fuel 4 |
 | SMIR passes (fold/DCE/CSE) | L1 | per-pass preservation | not started |
 | SMIR→FMIR call-free dispatcher | L1→L2 | `Flatten.lower_exec` | **proven**: exact SMIR result at two fuel units per tick; inlining, checked loop bounds, and concrete-loop unrolling are open |
+| Relocated SMIR callee body and landing edge | L1→L2 | `Relocate.runInstrs`, `bindResults`, `jumpStep` | **proven**: private slots, shared memory, exact body traps, and typed result transfer; frame initialization and inlining still open |
 | Wasm→FMIR at fixed ticks | L0↔L2 | `AcyclicPipeline.compile_equiv` | **proven** for accepted acyclic functions in initialized modules |
 | Wasm→FMIR with a cyclic budget certificate | L0↔L2 | `BoundedPipeline.lower_equiv` | **proven** with a supplied rank and entry bound; `Countdown.budget` constructs an example for a typed back edge |
 | Fixed FMIR row schedule | L0↔L2 | `ScheduledPipeline.acyclic_equiv`, `bounded_equiv` | **proven** for accepted inputs; every row is fixed, including padding; Clean constraints remain open |

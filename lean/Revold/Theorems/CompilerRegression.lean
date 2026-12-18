@@ -4,6 +4,7 @@ import Revold.Theorems.Flatten
 import Revold.Theorems.AcyclicPipeline
 import Revold.Theorems.Countdown
 import Revold.Theorems.ModuleFuel
+import Revold.Theorems.Relocate
 import Revold.Fmir.Indirect
 import Revold.Theorems.ScheduledPipeline
 
@@ -387,6 +388,30 @@ private def runAtModuleBudget (f : Smir.Func) (budget : Nat) : Option Smir.Res :
   | _ => false
 
 #guard (ModuleFuel.infer #[{ callTwice with blocks := callTwice.blocks.set! 0 ⟨[], #[], .call 0 [] [0] 1 []⟩ }, smirStore] 0).isNone
+
+-- Two copies of the same callee have disjoint slots. The second loads the
+-- first call's store through shared memory, and both results survive in the caller.
+private def leafOps : Array Smir.Instr :=
+  #[.load 0 0 1, .const32 1 2, .bin .add 1 2 1, .store 0 0 1]
+
+private def relocatedTwice (firstType : Smir.Ty) (mem : ByteArray) : Smir.Res :=
+  let copy (base landing : Nat) : Fmir.Arm :=
+    ⟨[], leafOps.map (Smir.Relocate.instr base), .jump landing [base + 1]⟩
+  Fmir.exec ⟨0, 8, #[copy 2 1, { copy 5 2 with params := [(0, firstType)] },
+    ⟨[(1, .i32)], #[], .ret [0, 1]⟩]⟩ 3 [] mem
+
+#guard match relocatedTwice .i32 zeroWord with
+  | .ret [.i32 1, .i32 2] mem => mem.data == #[2, 0, 0, 0]
+  | _ => false
+
+#guard match relocatedTwice .i64 zeroWord with
+  | .trap .unreachable => true
+  | _ => false
+
+-- The callee's first trap takes precedence over an invalid result type.
+#guard match relocatedTwice .i64 default with
+  | .trap .outOfBounds => true
+  | _ => false
 
 -- Slot resolution has priority over reading arguments. Slot 0 takes a
 -- typed edge; invalid slots trap even if the supplied argument is missing.

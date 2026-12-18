@@ -49,6 +49,12 @@ trap reasons. `step_lower` proves that the dispatcher preserves exact
 resolution, including failed slots before argument binding. It does not
 allocate callee frames or splice continuations.
 
+`Relocate.jumpStep` proves the local return edge for a relocated callee body.
+Checked slots confine the body to its private frame; a typed landing arm binds
+results in the caller prefix and carries forward the callee’s final memory. A
+body trap takes precedence over result validation. This lemma does not yet
+initialize frames or emit the full call-site rewrite.
+
 ## Finite schedule
 
 `Fmir.Schedule` fixes the number of clock layers. Each row follows the
