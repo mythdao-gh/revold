@@ -40,6 +40,7 @@ public import Revold.Theorems.SmirFuel
 public import Revold.Theorems.CallAgreement
 public import Revold.Theorems.Relocate
 public import Revold.Theorems.InlineLeaf
+public import Revold.Theorems.InlineFunc
 public import Revold.Theorems.Flatten
 public import Revold.Fmir.Indirect
 public import Revold.Theorems.AcyclicPipeline
