@@ -911,4 +911,34 @@ public theorem stepRelSelect (before after : Array Value) (p : Fmir.Program) (la
   | some bound => simp only [Rel, and_self]
 
 
+/-- `FromSmir.transfer` never produces a checked-indirect transfer: that form
+comes only from the separate indirect-dispatch lowering. -/
+public theorem transfer_noChecked (t : Smir.Terminator) (sel : ValId)
+    (targets : Array (Except Trap BlockId)) (sargs : List ValId) :
+    Fmir.FromSmir.transfer t ≠ .selectChecked sel targets sargs := by
+  cases t <;> simp [Fmir.FromSmir.transfer]
+
+/-- A spliced callee therefore contains no `selectChecked` arm, so the splice's
+step correspondence needs only jump, branch, select and return. -/
+public theorem lower_noChecked (f : Smir.Func) (p : Fmir.Program)
+    (lowered : Fmir.FromSmir.lower f = some p)
+    (i : Nat) (a : Fmir.Arm) (found : p.arms[i]? = some a)
+    (sel : ValId) (targets : Array (Except Trap BlockId)) (sargs : List ValId) :
+    a.transfer ≠ .selectChecked sel targets sargs := by
+  intro heq
+  unfold Fmir.FromSmir.lower at lowered
+  split at lowered
+  · cases lowered
+    have h : (f.blocks.map Fmir.FromSmir.arm)[i]? = some a := found
+    rw [Array.getElem?_map] at h
+    cases hb : f.blocks[i]? with
+    | none => rw [hb] at h; cases h
+    | some blk =>
+      rw [hb] at h
+      simp only [Option.map_some, Option.some.injEq] at h
+      subst h
+      exact transfer_noChecked blk.term sel targets sargs heq
+  · contradiction
+
+
 end Revold.Theorems.InlineFunc
