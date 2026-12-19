@@ -334,4 +334,58 @@ public theorem readPrefixValues (before after : Array Value) (st : St) (ids : Li
     simp only [List.map_cons, head, ih checked.2]
 
 
+/-- Running caller code in the prefix of a frame: the appended suffix is
+carried through unchanged, for both success and failure. -/
+public theorem runInstrsPrefixMap (st : St) (past : Array Value) (ops : Array Instr)
+    (fits : Smir.Relocate.fits st.env.size ops = true) :
+    runInstrsFrom ⟨st.env ++ past, st.mem⟩ ops 0 =
+      (runInstrsFrom st ops 0).map (fun next => ⟨next.env ++ past, next.mem⟩) := by
+  have h := Relocate.runInstrs #[] past ops st (by simpa using fits)
+  have idmap : Smir.Relocate.instr (#[] : Array Value).size = id :=
+    funext Relocate.instr_zero
+  rw [idmap, Array.map_id] at h
+  have key : (fun next => (⟨next.env ++ past, next.mem⟩ : St)) = Relocate.embed #[] past := by
+    funext next
+    simp only [Relocate.embed, Array.empty_append]
+  rw [← key] at h
+  exact h
+
+/-- Reading in-bounds slots of a prefix ignores the appended suffix, including
+the default used for an absent operand. -/
+public theorem readPrefixDrop (before after : Array Value) (ids : List ValId) (d : Value)
+    (checked : ids.all (· < before.size) = true) :
+    ids.map (fun id => (before ++ after)[id]?.getD d) =
+      ids.map (fun id => before[id]?.getD d) := by
+  induction ids with
+  | nil => rfl
+  | cons id rest ih =>
+    simp only [List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at checked
+    simp only [List.map_cons, Array.getElem?_append_left checked.1, ih checked.2]
+
+/-- The landing arm is caller code: it runs the caller's continuation against
+the caller prefix of the frame and returns the caller's result slots. -/
+public theorem landingStep (p : Fmir.Program) (dsts : List ValId) (types : List Ty)
+    (cont : Array Instr) (results : List ValId)
+    (pre : St) (past : Array Value)
+    (fits : Smir.Relocate.fits pre.env.size cont = true)
+    (resultRoom : results.all (· < pre.env.size) = true) :
+    Fmir.step (emit p pre.env.size pre.env.size (p.arms.size + 1) [] dsts types cont results).arms
+        (p.arms.size + 1) (⟨pre.env ++ past, pre.mem⟩ : St) =
+      match runInstrsFrom pre cont 0 with
+      | .error t => .trap t
+      | .ok next => .ret (results.map (fun id => next.env[id]?.getD (.i32 0))) next.mem := by
+  unfold Fmir.step
+  rw [Fmir.InlineFunc.emit_landing p pre.env.size pre.env.size (p.arms.size + 1) [] dsts types
+    cont results]
+  dsimp only
+  rw [runInstrsPrefixMap pre past cont fits]
+  cases ran : runInstrsFrom pre cont 0 with
+  | error t => rfl
+  | ok next =>
+    simp only [Except.map]
+    have size := Relocate.runInstrs_size cont pre next ran
+    have room : results.all (· < next.env.size) = true := by rwa [size]
+    rw [readPrefixDrop next.env past results (.i32 0) room]
+
+
 end Revold.Theorems.InlineFunc
