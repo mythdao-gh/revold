@@ -970,4 +970,25 @@ public theorem splicedReturn (before after : Array Value) (p : Fmir.Program)
     dsts types cont results reads room unique arity
 
 
+/-- Once the spliced program reaches its landing arm, any further tick budget
+yields exactly the caller's continuation outcome. This is what makes the
+landing step absorb the extra tick a spliced callee needs. -/
+public theorem landingRun (p : Fmir.Program) (dsts : List ValId) (types : List Ty)
+    (cont : Array Instr) (results : List ValId) (pre : St) (past : Array Value)
+    (fits : Smir.Relocate.fits pre.env.size cont = true)
+    (resultRoom : results.all (· < pre.env.size) = true) :
+    ∀ n : Nat,
+      Fmir.run (Fmir.InlineFunc.emit p pre.env.size pre.env.size (p.arms.size + 1) [] dsts types
+          cont results).arms
+        (n + 1) (p.arms.size + 1) (⟨pre.env ++ past, pre.mem⟩ : St) =
+      match runInstrsFrom pre cont 0 with
+      | .error t => .trap t
+      | .ok next => .ret (results.map (fun id => next.env[id]?.getD (.i32 0))) next.mem := by
+  intro n
+  rw [Fmir.run, landingStep p dsts types cont results pre past fits resultRoom]
+  cases runInstrsFrom pre cont 0 with
+  | error t => rfl
+  | ok next => rfl
+
+
 end Revold.Theorems.InlineFunc
