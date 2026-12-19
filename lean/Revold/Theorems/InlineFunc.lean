@@ -1053,4 +1053,42 @@ public theorem jumpCase (before after : Array Value) (p : Fmir.Program) (landing
   exact relNext r
 
 
+/-- Binding destinations keeps the memory unchanged. -/
+public theorem bindDsts_mem (st : St) (dsts : List ValId) (vals : List Value) (bound : St)
+    (h : Smir.bindDsts st dsts vals = some bound) : bound.mem = st.mem := by
+  unfold Smir.bindDsts at h
+  split at h
+  · cases h
+    rfl
+  · contradiction
+
+/-- The caller-side outcome of a finished callee return, once the results are
+bound into the caller frame: run the continuation and return its values. -/
+@[expose] public def portBound (cont : Array Instr) (results : List ValId) (bound : St) : Smir.Res :=
+  match runInstrsFrom bound cont 0 with
+  | .error t => .trap t
+  | .ok next => .ret (results.map (fun id => next.env[id]?.getD (.i32 0))) next.mem
+
+/-- Once the splice reaches the landing arm with the caller's destinations
+bound, any remaining tick budget yields exactly the caller's continuation
+outcome. This is the terminal step of the spliced run. -/
+public theorem returnPort (before after : Array Value) (p : Fmir.Program)
+    (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
+    (vals : List Value) (mem : ByteArray) (bound : St)
+    (boundArgs : Smir.bindDsts ⟨before, mem⟩ dsts vals = some bound)
+    (fits : Smir.Relocate.fits bound.env.size cont = true)
+    (resultRoom : results.all (· < bound.env.size) = true) (n : Nat) :
+    Fmir.run (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+        (n + 1) (p.arms.size + 1) (⟨bound.env ++ after, mem⟩ : St) =
+      portBound cont results bound := by
+  have sz : bound.env.size = before.size :=
+    (bindDsts_size ⟨before, mem⟩ dsts vals bound boundArgs)
+  have memEq : bound.mem = mem := bindDsts_mem ⟨before, mem⟩ dsts vals bound boundArgs
+  have h := landingRun p dsts types cont results bound after fits resultRoom n
+  rw [sz] at h
+  rw [← memEq]
+  rw [h]
+  rfl
+
+
 end Revold.Theorems.InlineFunc
