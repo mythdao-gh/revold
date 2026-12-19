@@ -217,4 +217,15 @@ public theorem stepShiftSwitch (before after : Array Value) (p : Fmir.Program) (
     targetFound jroom paramsRoom boundArgs
 
 
+/-- Every callee arm is well formed: private slots, in-frame transfer operands,
+and duplicate-free parameters. -/
+structure Good (p : Fmir.Program) : Prop where
+  ops : ∀ (i : Nat) (a : Fmir.Arm), p.arms[i]? = some a →
+    Smir.Relocate.fits p.nVals a.ops = true
+  params : ∀ (i : Nat) (a : Fmir.Arm), p.arms[i]? = some a →
+    (a.params.map Prod.fst).Nodup ∧ (a.params.map Prod.fst).all (· < p.nVals) = true
+  transferRoom : ∀ (i : Nat) (a : Fmir.Arm), p.arms[i]? = some a →
+    (Fmir.InlineFunc.transferVals a.transfer).all (· < p.nVals) = true
+
+
 end Revold.Theorems.InlineFunc
