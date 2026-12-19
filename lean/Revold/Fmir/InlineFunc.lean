@@ -82,12 +82,24 @@ own (where the SMIR executor would trap or default). -/
   | .selectChecked sel _ args => sel :: args
   | .ret vals => vals
 
+/-- The callee's entry block must declare exactly the positional parameters
+`(0, ty0), (1, ty1), …`. The SMIR executor places call arguments in slots
+`0 ..< arity` with `mkFrame` and never binds the entry block's declared
+parameters; the spliced dispatcher instead binds whatever the entry arm
+declares. Any other entry-parameter layout is therefore refused rather than
+silently reinterpreted. -/
+@[expose] public def Site.entryOk (s : Site) : Bool :=
+  s.callee.arms[s.callee.entry]?.all fun a =>
+    a.params = (List.range s.args.length).zip s.paramTypes
+
 /-- Every slot the callee reads or writes must be private, every transfer
-operand and parameter id must belong to the callee's frame, and every callee
-parameter list must be duplicate-free before binding is proven. -/
+operand and parameter id must belong to the callee's frame, the entry
+parameters must be positional, and every callee parameter list must be
+duplicate-free before binding is proven. -/
 @[expose] public def Site.check (s : Site) : Bool :=
   s.args.all (· < s.callerSlots) &&
   decide (s.args.length = s.paramTypes.length ∧ s.paramTypes.length ≤ s.callee.nVals) &&
+  s.entryOk &&
   s.dsts.all (· < s.callerSlots) && decide (s.dsts.Nodup ∧ s.dsts.length = s.resultTypes.length) &&
   s.callee.arms.all (fun a =>
     (a.params.map Prod.fst).Nodup &&

@@ -83,6 +83,15 @@ callee such as `nVals := 1` returning slot `5` would make the splice trap
 `unreachable` where SMIR returns `0`. `CompilerRegression`'s
 `badReturnCallee` guard pins this refusal.
 
+`Site.check` also requires the callee's *entry* block to declare exactly the
+positional parameters `(0, ty0), (1, ty1), …`. This mirrors a real difference
+in where arguments are bound: `Smir.execCall` fills slots `0 ..< arity` with
+`mkFrame` and never binds the entry block's declared parameters, while the
+spliced dispatcher binds the entry arm's parameters. For a callee whose entry
+declares a parameter at slot 1 and returns slot 0, SMIR returns the argument
+and a naive splice returns the initial zero. `Site.entryOk` refuses such
+layout; `CompilerRegression`'s `oddEntryCallee` guard pins it.
+
 ## Finite schedule
 
 `Fmir.Schedule` fixes the number of clock layers. Each row follows the

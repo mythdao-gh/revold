@@ -607,6 +607,24 @@ private def badReturnCaller : Smir.Func :=
 
 #guard (Fmir.InlineFunc.lower #[badReturnCaller, badReturnCallee] 0).isNone
 
+-- The SMIR executor places call arguments in slots `0 ..< arity` (`mkFrame`)
+-- and never binds the entry block's declared parameters. The splice binds the
+-- entry arm's parameters, so a non-positional entry layout is refused: for
+-- this callee SMIR returns the argument from slot 0 while a naive splice
+-- would bind slot 1 and return slot 0's initial zero.
+private def oddEntryCallee : Smir.Func :=
+  { signature := ⟨[.i32], [.i32]⟩, nVals := 2, entry := 0
+    blocks := #[⟨[(1, .i32)], #[], .ret [0]⟩]
+    loopBounds := [] }
+
+private def oddEntryCaller : Smir.Func :=
+  { signature := ⟨[.i32], [.i32]⟩, nVals := 1, entry := 0
+    blocks := #[⟨[], #[], .call 1 [0] [0] 1 []⟩,
+                ⟨[], #[], .ret [0]⟩]
+    loopBounds := [] }
+
+#guard (Fmir.InlineFunc.lower #[oddEntryCaller, oddEntryCallee] 0).isNone
+
 -- Correct length and a correct final row are insufficient: the middle
 -- row must also satisfy the local transition, even after a return.
 example : ¬ Fmir.Schedule.Accepts paddingProgram 3 [] zeroWord
