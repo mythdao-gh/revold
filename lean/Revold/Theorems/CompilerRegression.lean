@@ -625,6 +625,45 @@ private def oddEntryCaller : Smir.Func :=
 
 #guard (Fmir.InlineFunc.lower #[oddEntryCaller, oddEntryCallee] 0).isNone
 
+-- Broader agreement sweep for the (uncertified) splicing pass: for each callee
+-- shape below, lowering must either refuse it or agree with the SMIR executor.
+private def shapeBlock (params : List (Smir.ValId × Smir.Ty)) (body : Array Smir.Instr)
+    (term : Smir.Terminator) : Smir.Block := ⟨params, body, term⟩
+
+private def shapeProbe (callee : Smir.Func) (vals : List Smir.Value) : Bool :=
+  let args : List Smir.ValId := (List.range callee.signature.params.length).map id
+  let caller : Smir.Func :=
+    { signature := ⟨[], [.i32]⟩, nVals := 4, entry := 0
+      blocks := #[shapeBlock [] #[] (.call 1 args [3] 1 []),
+                  shapeBlock [] #[] (.ret [3])]
+      loopBounds := [] }
+  match Fmir.InlineFunc.lower #[caller, callee] 0 with
+  | none => true
+  | some p =>
+    reprStr (Smir.execFunc #[caller, callee] 0 16 vals ByteArray.empty) ==
+      reprStr (Fmir.exec p p.arms.size vals ByteArray.empty)
+
+private def shapeFunc (entryParams : List (Smir.ValId × Smir.Ty)) (body : Array Smir.Instr)
+    (term : Smir.Terminator) (nVals : Nat) (extra : List Smir.Block := [])
+    (entry : Nat := 0) : Smir.Func :=
+  { signature := ⟨entryParams.map Prod.snd, [.i32]⟩, nVals := nVals, entry := entry
+    blocks := (#[shapeBlock entryParams body term] ++ extra.toArray), loopBounds := [] }
+
+#guard shapeProbe (shapeFunc [(0, .i32)] #[.const32 5 0] (.ret [0]) 1) [.i32 9]
+#guard shapeProbe (shapeFunc [(0, .i32), (1, .i32)] #[.bin .add 0 1 0] (.ret [0]) 2)
+  [.i32 3, .i32 4]
+#guard shapeProbe (shapeFunc [(0, .i32)] #[] (.jmp 1 [0]) 1
+  [shapeBlock [(0, .i32)] #[.const32 8 0] (.ret [0])]) [.i32 1]
+#guard shapeProbe (shapeFunc [(0, .i32)] #[] (.switch 0 #[1, 2] 1 []) 1
+  [shapeBlock [] #[.const32 10 0] (.ret [0]), shapeBlock [] #[.const32 20 0] (.ret [0])])
+  [.i32 1]
+#guard shapeProbe (shapeFunc [(0, .i32)] #[.load 0 0 0] (.ret [0]) 1) [.i32 0]
+#guard shapeProbe (shapeFunc [(0, .i32)] #[] (.ret [0]) 1
+  [shapeBlock [(0, .i32)] #[.const32 11 0] (.ret [0])] 1) [.i32 2]
+#guard shapeProbe (shapeFunc [(0, .i32)] #[.const32 6 0] (.ret [0]) 1) [.i32 5]
+#guard shapeProbe (shapeFunc [(0, .i32)] #[.eqz 0 0] (.ret [0]) 1) [.i32 0]
+#guard shapeProbe (shapeFunc [(0, .i32)] #[.bin .shrS 0 0 0] (.ret [0]) 1) [.i32 8]
+
 -- Correct length and a correct final row are insufficient: the middle
 -- row must also satisfy the local transition, even after a return.
 example : ¬ Fmir.Schedule.Accepts paddingProgram 3 [] zeroWord
