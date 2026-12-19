@@ -1021,4 +1021,36 @@ public theorem relTrap {before after : Array Value} {s' : Fmir.Step} {t : Trap}
     rfl
 
 
+/-- A callee arm's outcomes that the splice must reproduce. -/
+@[expose] public def noChecked (p : Fmir.Program) : Prop :=
+  ∀ (i : Nat) (a : Fmir.Arm), p.arms[i]? = some a →
+    ∀ sel targets sargs, a.transfer ≠ .selectChecked sel targets sargs
+
+/-- Every callee step whose body succeeds and whose transfer is a `jump` maps
+to a spliced step that jumps one block further, embedding the state. -/
+public theorem jumpCase (before after : Array Value) (p : Fmir.Program) (landing : Nat)
+    (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
+    (good : Good p) (dst : BlockId) (callee next : St) (a : Fmir.Arm)
+    (found : p.arms[dst]? = some a)
+    (fits : Smir.Relocate.fits callee.env.size a.ops = true)
+    (ran : runInstrsFrom callee a.ops 0 = .ok next)
+    (size : callee.env.size = p.nVals)
+    (target : BlockId) (jargs : List ValId) (transferEq : a.transfer = .jump target jargs)
+    (bound : St) (b : Fmir.Arm) (targetFound : p.arms[target]? = some b)
+    (boundArgs : Smir.bindArgs b.params jargs next = some bound) :
+    Fmir.step (emit p before.size before.size landing [] dsts types cont results).arms (1 + dst)
+        (Relocate.embed before after callee) =
+      .next (1 + target) (Relocate.embed before after bound) := by
+  have cs : Fmir.step p.arms dst callee = .next target bound := by
+    unfold Fmir.step
+    rw [found]
+    dsimp only
+    rw [ran]
+    simp only [transferEq, Fmir.jump, targetFound, Option.bind_some, boundArgs]
+  have r := stepRelJump before after p landing dsts types cont results good dst callee next a b
+    found fits ran size target jargs transferEq targetFound
+  simp only [cs] at r
+  exact relNext r
+
+
 end Revold.Theorems.InlineFunc
