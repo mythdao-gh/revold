@@ -92,10 +92,21 @@ silently reinterpreted. -/
   s.callee.arms[s.callee.entry]?.all fun a =>
     a.params = (List.range s.args.length).zip s.paramTypes
 
+/-- Every block address a call-free transfer names. A callee edge is relocated
+by one, so a target at or beyond the callee's own arm count would alias the
+landing arm: SMIR traps on that edge (no such block) while the splice would
+fall into the caller's continuation. Such callees are refused. -/
+@[expose] public def transferTargets : Transfer → List BlockId
+  | .jump dst _ => [dst]
+  | .branch _ yes _ no _ => [yes, no]
+  | .select _ targets fallback _ => targets.toList ++ [fallback]
+  | .selectChecked _ targets _ => targets.toList.filterMap (fun t => t.toOption)
+  | .ret _ => []
+
 /-- Every slot the callee reads or writes must be private, every transfer
-operand and parameter id must belong to the callee's frame, the entry
-parameters must be positional, and every callee parameter list must be
-duplicate-free before binding is proven. -/
+operand and parameter id and block target must belong to the callee's own
+frame and CFG, the entry parameters must be positional, and every callee
+parameter list must be duplicate-free before binding is proven. -/
 @[expose] public def Site.check (s : Site) : Bool :=
   s.args.all (· < s.callerSlots) &&
   decide (s.args.length = s.paramTypes.length ∧ s.paramTypes.length ≤ s.callee.nVals) &&
@@ -105,6 +116,7 @@ duplicate-free before binding is proven. -/
     (a.params.map Prod.fst).Nodup &&
     (a.params.map Prod.fst).all (· < s.callee.nVals) &&
     (transferVals a.transfer).all (· < s.callee.nVals) &&
+    (transferTargets a.transfer).all (· < s.callee.arms.size) &&
     Smir.Relocate.fits s.callee.nVals a.ops)
 
 @[expose] public def Site.program (s : Site) : Program :=

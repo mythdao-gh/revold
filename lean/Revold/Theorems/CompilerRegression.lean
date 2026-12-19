@@ -591,6 +591,64 @@ private def spliceAgrees (arg : Smir.Value) : Bool :=
 #guard spliceAgrees (.i32 1)
 #guard spliceAgrees (.i32 0)
 
+-- Probe: a callee whose jump targets a block index at the end of its block
+-- array. SMIR has no such block and traps; the splice shifts the target by
+-- one, which would land on the landing arm instead.
+private def oobCallee : Smir.Func :=
+  { signature := ⟨[], [.i32]⟩, nVals := 1, entry := 0
+    blocks := #[⟨[], #[], .jmp 1 []⟩]
+    loopBounds := [] }
+
+private def oobProbe (v : Smir.Value) : Bool :=
+  match Fmir.InlineFunc.lower #[callerOfLeaf, oobCallee] 0 with
+  | none => true
+  | some p =>
+    reprStr (Smir.execFunc #[callerOfLeaf, oobCallee] 0 (p.arms.size + 1) [v] ByteArray.empty) ==
+      reprStr (Fmir.exec p p.arms.size [v] ByteArray.empty)
+
+#guard oobProbe (.i32 7)
+
+-- Probe 2: arity matches the signature, so `Site.check` accepts, and the
+-- callee's own jump target is out of range (block 1 of a one-block CFG).
+-- SMIR traps; the splice shifts the target to `1 + 1`, which is exactly the
+-- landing arm index. This is the case that would silently reinterpret a trap.
+private def oobCallee3 : Smir.Func :=
+  { signature := ⟨[.i32], [.i32]⟩, nVals := 2, entry := 0
+    blocks := #[⟨[(0, .i32)], #[], .jmp 1 [0]⟩]
+    loopBounds := [] }
+
+-- A callee whose jump targets a block past its own CFG is refused: SMIR traps
+-- (`no such block`) while the splice would shift the target onto the landing
+-- arm and return the caller's value, silently reinterpreting a trap.
+private def oobProbe3 (v : Smir.Value) : Bool :=
+  match Fmir.InlineFunc.lower #[callerOfLeaf, oobCallee3] 0 with
+  | none => true
+  | some p =>
+    reprStr (Smir.execFunc #[callerOfLeaf, oobCallee3] 0 (p.arms.size + 1) [v] ByteArray.empty) ==
+      reprStr (Fmir.exec p p.arms.size [v] ByteArray.empty)
+
+#guard oobProbe3 (.i32 7)
+
+-- The same hazard through a branch: an out-of-range `yes` edge must be refused
+-- in both directions, not only on the taken path.
+private def oobBranchCallee : Smir.Func :=
+  { signature := ⟨[.i32], [.i32]⟩, nVals := 2, entry := 0
+    blocks := #[⟨[(0, .i32)], #[], .brIf 0 1 [] 0 []⟩]
+    loopBounds := [] }
+
+private def oobBranchProbe (v : Smir.Value) : Bool :=
+  match Fmir.InlineFunc.lower #[callerOfLeaf, oobBranchCallee] 0 with
+  | none => true
+  | some p =>
+    reprStr (Smir.execFunc #[callerOfLeaf, oobBranchCallee] 0 (p.arms.size + 1) [v] ByteArray.empty) ==
+      reprStr (Fmir.exec p p.arms.size [v] ByteArray.empty)
+
+#guard oobBranchProbe (.i32 7)
+
+
+
+
+
 -- A callee returning a slot outside its own frame is refused: SMIR's read of
 -- an absent slot defaults, whereas a relocated slot would fall out of the
 -- private frame, so the splice must not silently reinterpret it.
