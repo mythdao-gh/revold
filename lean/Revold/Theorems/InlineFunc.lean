@@ -941,4 +941,33 @@ public theorem lower_noChecked (f : Smir.Func) (p : Fmir.Program)
   · contradiction
 
 
+/-- A callee return does not return from the spliced dispatcher: it diverts to
+the caller's landing arm, which binds the caller's destinations from the
+callee's private result slots and then runs the continuation. When the result
+types do not match, both programs trap. -/
+public theorem splicedReturn (before after : Array Value) (p : Fmir.Program)
+    (landing : Nat) (dsts : List ValId) (types : List Ty) (cont : Array Instr)
+    (results : List ValId)
+    (dst : BlockId) (callee next : St) (a : Fmir.Arm)
+    (found : p.arms[dst]? = some a)
+    (fits : Smir.Relocate.fits callee.env.size a.ops = true)
+    (ran : runInstrsFrom callee a.ops 0 = .ok next)
+    (vals : List ValId) (transferEq : a.transfer = .ret vals)
+    (room : dsts.all (· < before.size) = true)
+    (unique : dsts.Nodup) (arity : dsts.length = types.length)
+    (reads : vals.all (· < next.env.size) = true)
+    (landingAt : landing = p.arms.size + 1) :
+    Fmir.step (emit p before.size before.size landing [] dsts types cont results).arms (1 + dst)
+        (Relocate.embed before after callee) =
+      if (vals.map (fun id => next.env[id]?.getD (.i32 0))).map Value.ty = types then
+        match Smir.bindDsts ⟨before, next.mem⟩ dsts
+            (vals.map (fun id => next.env[id]?.getD (.i32 0))) with
+        | some bound => .next landing (Relocate.embed bound.env after next)
+        | none => .trap .unreachable
+      else .trap .unreachable := by
+  subst landingAt
+  exact stepShiftRetIte before after p dst callee next a found fits ran vals transferEq
+    dsts types cont results reads room unique arity
+
+
 end Revold.Theorems.InlineFunc
