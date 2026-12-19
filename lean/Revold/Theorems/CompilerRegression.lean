@@ -6,6 +6,7 @@ import Revold.Theorems.Countdown
 import Revold.Theorems.ModuleFuel
 import Revold.Theorems.Relocate
 import Revold.Theorems.InlineLeaf
+import Revold.Fmir.InlineFunc
 import Revold.Fmir.Indirect
 import Revold.Theorems.ScheduledPipeline
 
@@ -558,6 +559,37 @@ private def paddingProgram : Fmir.Program :=
   | [.ret [.i32 9] a, .ret [.i32 9] b, .ret [.i32 9] c] =>
     a == zeroWord && b == zeroWord && c == zeroWord
   | _ => false
+
+-- The call-free callee splicing pass is NOT certified yet: its
+-- execution-preservation theorem is open (see spec/fmir.md). These checks
+-- pin down that the design is not obviously wrong, so the remaining work is
+-- a proof obligation rather than a broken transformation. The callee has real
+-- control flow (a `brIf` on its parameter), so the relocated arms must reach
+-- the right block on each path.
+private def calleeBranch : Smir.Func :=
+  { signature := ⟨[.i32], [.i32]⟩, nVals := 2, entry := 0
+    blocks := #[⟨[(0, .i32)], #[], .brIf 0 1 [] 2 []⟩,
+                ⟨[], #[.const32 100 1], .ret [1]⟩,
+                ⟨[], #[.const32 7 1], .ret [1]⟩]
+    loopBounds := [] }
+
+private def callerOfLeaf : Smir.Func :=
+  { signature := ⟨[.i32], [.i32]⟩, nVals := 2, entry := 0
+    blocks := #[⟨[], #[], .call 1 [0] [1] 1 []⟩,
+                ⟨[], #[], .ret [1]⟩]
+    loopBounds := [] }
+
+/-- Compare the spliced dispatcher with the SMIR executor on the same input. -/
+private def spliceAgrees (arg : Smir.Value) : Bool :=
+  match Fmir.InlineFunc.lower #[callerOfLeaf, calleeBranch] 0 with
+  | none => false
+  | some p =>
+    reprStr (Smir.execFunc #[callerOfLeaf, calleeBranch] 0 (p.arms.size + 1) [arg] ByteArray.empty) ==
+      reprStr (Fmir.exec p p.arms.size [arg] ByteArray.empty)
+
+#guard spliceAgrees (.i32 5)
+#guard spliceAgrees (.i32 1)
+#guard spliceAgrees (.i32 0)
 
 -- Correct length and a correct final row are insufficient: the middle
 -- row must also satisfy the local transition, even after a return.
