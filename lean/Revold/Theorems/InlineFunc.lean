@@ -518,4 +518,55 @@ public theorem bindArgs_size (params : List (ValId × Ty)) (args : List ValId)
     · contradiction
 
 
+/-- A jump whose argument binding fails traps, exactly as the source edge does.
+The trap is raised before any destination is written. -/
+public theorem jumpArmNone (arms : Array Fmir.Arm) (before after : Array Value)
+    (dst : BlockId) (jargs : List ValId) (next : St)
+    (params : List (ValId × Ty)) (a : Fmir.Arm)
+    (found : arms[dst]? = some a)
+    (shifted : a.params = params.map (fun q => (before.size + q.1, q.2)))
+    (room : jargs.all (· < next.env.size) = true)
+    (paramsRoom : (params.map Prod.fst).all (· < next.env.size) = true)
+    (failed : Smir.bindArgs params jargs next = none) :
+    Fmir.jump arms dst (jargs.map (before.size + ·)) (Relocate.embed before after next) =
+      .trap .unreachable := by
+  unfold Fmir.jump
+  rw [found]
+  simp only [Option.bind_some]
+  rw [shifted]
+  have bridge := Relocate.bindArgsFrame before after next params jargs room paramsRoom
+  rw [bridge, failed]
+  rfl
+
+/-- Relocated jump to a callee block, for any spliced program shape: the
+caller's landing arm contents do not affect a callee edge. -/
+public theorem jumpShiftGen (before after : Array Value) (p : Fmir.Program) (landing cs : Nat)
+    (eargs : List ValId) (dsts : List ValId) (types : List Ty) (cont : Array Instr)
+    (results : List ValId) (dst : BlockId) (jargs : List ValId) (next bound : St)
+    (a : Fmir.Arm) (found : p.arms[dst]? = some a)
+    (room : jargs.all (· < next.env.size) = true)
+    (paramsRoom : (a.params.map Prod.fst).all (· < next.env.size) = true)
+    (boundArgs : Smir.bindArgs a.params jargs next = some bound) :
+    Fmir.jump (emit p cs before.size landing eargs dsts types cont results).arms (1 + dst)
+        (jargs.map (before.size + ·)) (Relocate.embed before after next) =
+      .next (1 + dst) (Relocate.embed before after bound) := by
+  rw [show 1 + dst = dst + 1 from Nat.add_comm 1 dst]
+  exact jumpArm _ before after (dst + 1) jargs next bound a.params _
+    (armAt p cs before.size landing eargs dsts types cont results dst a found) rfl room paramsRoom boundArgs
+
+/-- The trapping counterpart of `jumpShiftGen`. -/
+public theorem jumpShiftGenNone (before after : Array Value) (p : Fmir.Program) (landing cs : Nat)
+    (eargs : List ValId) (dsts : List ValId) (types : List Ty) (cont : Array Instr)
+    (results : List ValId) (dst : BlockId) (jargs : List ValId) (next : St)
+    (a : Fmir.Arm) (found : p.arms[dst]? = some a)
+    (room : jargs.all (· < next.env.size) = true)
+    (paramsRoom : (a.params.map Prod.fst).all (· < next.env.size) = true)
+    (failed : Smir.bindArgs a.params jargs next = none) :
+    Fmir.jump (emit p cs before.size landing eargs dsts types cont results).arms (1 + dst)
+        (jargs.map (before.size + ·)) (Relocate.embed before after next) = .trap .unreachable := by
+  rw [show 1 + dst = dst + 1 from Nat.add_comm 1 dst]
+  exact jumpArmNone _ before after (dst + 1) jargs next a.params _
+    (armAt p cs before.size landing eargs dsts types cont results dst a found) rfl room paramsRoom failed
+
+
 end Revold.Theorems.InlineFunc
