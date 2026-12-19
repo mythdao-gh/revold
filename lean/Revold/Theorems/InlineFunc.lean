@@ -39,10 +39,28 @@ public theorem bodyShift (before after : Array Value) (callee : St) (a : Fmir.Ar
       = (runInstrsFrom callee a.ops 0).map (Relocate.embed before after) :=
   Relocate.runInstrs before after a.ops callee fits
 
-/-- A relocated jump into a private frame lands on the corresponding shifted
-arm, binding the arguments inside that frame. The spliced program's landing
-arm and slots are irrelevant to the callee's own edges, so they are left empty;
-`armAt` is the only place the dispatch/landing frame is inspected. -/
+/-- A jump at an explicit arm binds its arguments inside the private frame.
+`params` are the arm's parameters *before* shifting, so the fact applies both
+to a callee's own arm and to the caller's landing arm. -/
+public theorem jumpArm (arms : Array Fmir.Arm) (before after : Array Value)
+    (dst : BlockId) (jargs : List ValId) (next bound : St)
+    (params : List (ValId × Ty)) (a : Fmir.Arm)
+    (found : arms[dst]? = some a)
+    (shifted : a.params = params.map (fun q => (before.size + q.1, q.2)))
+    (room : jargs.all (fun v => v < next.env.size) = true)
+    (paramsRoom : (params.map Prod.fst).all (· < next.env.size) = true)
+    (boundArgs : Smir.bindArgs params jargs next = some bound) :
+    Fmir.jump arms dst (jargs.map (before.size + ·)) (Relocate.embed before after next) =
+      .next dst (Relocate.embed before after bound) := by
+  unfold Fmir.jump
+  rw [found]
+  simp only [Option.bind_some]
+  rw [shifted]
+  have bridge := Relocate.bindArgsFrame before after next params jargs room paramsRoom
+  rw [bridge, boundArgs]
+  rfl
+
+/-- A relocated jump to a callee block lands on the corresponding shifted arm. -/
 public theorem jumpShift (before after : Array Value) (p : Fmir.Program) (landing : Nat)
     (dst : BlockId) (jargs : List ValId) (next bound : St)
     (a : Fmir.Arm) (found : p.arms[dst]? = some a)
@@ -52,16 +70,12 @@ public theorem jumpShift (before after : Array Value) (p : Fmir.Program) (landin
     Fmir.jump (emit p 0 before.size landing [] [] [] #[] []).arms (1 + dst)
         (jargs.map (before.size + ·)) (Relocate.embed before after next) =
       .next (1 + dst) (Relocate.embed before after bound) := by
-  unfold Fmir.jump
   rw [show 1 + dst = dst + 1 from Nat.add_comm 1 dst]
-  rw [armAt p 0 before.size landing [] [] [] #[] [] dst a found]
-  simp only [Option.bind_some]
-  have shiftedParams : (shiftArm before.size 1 landing a).params =
-      a.params.map (fun q => (before.size + q.1, q.2)) := rfl
-  rw [shiftedParams]
-  have bridge := Relocate.bindArgsFrame before after next a.params jargs room paramsRoom
-  rw [bridge, boundArgs]
-  rfl
+  have lookup : (emit p 0 before.size landing [] [] [] #[] []).arms[dst + 1]? =
+      some (shiftArm before.size 1 landing a) :=
+    armAt p 0 before.size landing [] [] [] #[] [] dst a found
+  exact jumpArm _ before after (dst + 1) jargs next bound a.params _
+    lookup rfl room paramsRoom boundArgs
 
 /-- A spliced callee arm whose body traps produces the same trap. -/
 public theorem stepShiftError (before after : Array Value) (p : Fmir.Program) (landing : Nat)
@@ -76,5 +90,38 @@ public theorem stepShiftError (before after : Array Value) (p : Fmir.Program) (l
   rw [armAt p 0 before.size landing [] [] [] #[] [] dst a found]
   obtain ⟨params, ops, transfer⟩ := a
   simp only [shiftArm, body, ran, Except.map]
+
+/-- A spliced callee arm that returns jumps to the landing arm, binding the
+caller's destinations from the callee's private result slots. A return becomes
+a jump to the caller's continuation, not a return from the dispatcher. -/
+public theorem stepShiftRet (before after : Array Value) (p : Fmir.Program)
+    (dst : BlockId) (callee next bound : St) (a : Fmir.Arm) (found : p.arms[dst]? = some a)
+    (fits : Smir.Relocate.fits callee.env.size a.ops = true)
+    (ran : runInstrsFrom callee a.ops 0 = .ok next)
+    (vals : List ValId) (transferEq : a.transfer = .ret vals)
+    (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
+    (reads : vals.all (· < next.env.size) = true)
+    (room : dsts.all (· < before.size) = true)
+    (unique : dsts.Nodup) (arity : dsts.length = types.length)
+    (tyMatch : (vals.map (fun id => next.env[id]?.getD (.i32 0))).map Value.ty = types)
+    (boundArgs : Smir.bindDsts ⟨before, next.mem⟩ dsts
+      (vals.map (fun id => next.env[id]?.getD (.i32 0))) = some bound) :
+    Fmir.step (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms (1 + dst)
+        (Relocate.embed before after callee) =
+      .next (p.arms.size + 1) (Relocate.embed bound.env after next) := by
+  have body := bodyShift before after callee a fits
+  unfold Fmir.step
+  rw [show 1 + dst = dst + 1 from Nat.add_comm 1 dst]
+  rw [armAt p before.size before.size (p.arms.size + 1) [] dsts types cont results dst a found]
+  obtain ⟨params, ops, tr⟩ := a
+  simp only at transferEq
+  subst transferEq
+  simp only [shiftArm, shiftTransfer, body, ran, Except.map]
+  unfold Fmir.jump
+  rw [Fmir.InlineFunc.emit_landing p before.size before.size (p.arms.size + 1) [] dsts types cont results]
+  simp only [Option.bind_some]
+  rw [Relocate.bindResults before after next vals dsts types reads room unique arity]
+  rw [ite_eq_left tyMatch, boundArgs]
+  rfl
 
 end Revold.Theorems.InlineFunc
