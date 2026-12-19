@@ -219,7 +219,7 @@ public theorem stepShiftSwitch (before after : Array Value) (p : Fmir.Program) (
 
 /-- Every callee arm is well formed: private slots, in-frame transfer operands,
 and duplicate-free parameters. -/
-structure Good (p : Fmir.Program) : Prop where
+public structure Good (p : Fmir.Program) : Prop where
   ops : ∀ (i : Nat) (a : Fmir.Arm), p.arms[i]? = some a →
     Smir.Relocate.fits p.nVals a.ops = true
   params : ∀ (i : Nat) (a : Fmir.Arm), p.arms[i]? = some a →
