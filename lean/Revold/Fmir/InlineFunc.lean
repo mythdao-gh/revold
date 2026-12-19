@@ -1,0 +1,83 @@
+module
+
+public import Revold.Fmir.FromSmir
+public import Revold.Smir.Relocate
+
+set_option autoImplicit false
+
+namespace Revold.Fmir.InlineFunc
+
+open Smir (Block BlockId Instr Func FuncId ValId Ty)
+
+/-- Relocate one call-free transfer into a combined dispatcher: slots move by
+`base`, block addresses by `pc`, and a return is redirected to `landing`,
+which binds the results back into the caller. -/
+@[expose] public def shiftTransfer (base pc landing : Nat) : Transfer → Transfer
+  | .jump dst args => .jump (pc + dst) (args.map (base + ·))
+  | .branch cond yes ya no na =>
+      .branch (base + cond) (pc + yes) (ya.map (base + ·)) (pc + no) (na.map (base + ·))
+  | .select sel targets fallback args =>
+      .select (base + sel) (targets.map (pc + ·)) (pc + fallback) (args.map (base + ·))
+  | .selectChecked sel targets args =>
+      .selectChecked (base + sel) (targets.map (fun t => t.map (pc + ·))) (args.map (base + ·))
+  | .ret vals => .jump landing (vals.map (base + ·))
+
+/-- The relocated form of one callee arm. -/
+@[expose] public def shiftArm (base pc landing : Nat) (a : Arm) : Arm :=
+  ⟨a.params.map (fun p => (base + p.1, p.2)), a.ops.map (Smir.Relocate.instr base),
+    shiftTransfer base pc landing a.transfer⟩
+
+/-- Splicing a call-free callee: its arms follow the dispatch arm, so callee
+block `b` lands at `1 + b`, and every callee return jumps to `landing`.
+
+`base` is the callee's first private slot; `landing` is the caller's result
+and continuation arm; `args` are the values the dispatch arm passes. -/
+@[expose] public def emit (p : Program) (callerSlots base landing : Nat) (args : List ValId)
+    (dsts : List ValId) (resultTypes : List Ty) (continuationOps : Array Instr)
+    (results : List ValId) : Program :=
+  ⟨0, callerSlots + p.nVals,
+    #[⟨[], #[], .jump (1 + p.entry) args⟩] ++
+      p.arms.map (shiftArm base 1 landing) ++
+      #[⟨dsts.zip resultTypes, continuationOps, .ret results⟩]⟩
+
+/-- One direct call to a call-free callee, followed by a return block. -/
+public structure Site where
+  callerSlots : Nat
+  callee : Program
+  args : List ValId
+  paramTypes : List Ty
+  dsts : List ValId
+  resultTypes : List Ty
+  continuationOps : Array Instr
+  results : List ValId
+
+/-- Every slot the callee reads or writes must be private, and every callee
+parameter list must be duplicate-free before binding is proven. -/
+@[expose] public def Site.check (s : Site) : Bool :=
+  s.args.all (· < s.callerSlots) &&
+  decide (s.args.length = s.paramTypes.length ∧ s.paramTypes.length ≤ s.callee.nVals) &&
+  s.dsts.all (· < s.callerSlots) && decide (s.dsts.Nodup ∧ s.dsts.length = s.resultTypes.length) &&
+  s.callee.arms.all (fun a =>
+    (a.params.map Prod.fst).Nodup && Smir.Relocate.fits s.callee.nVals a.ops)
+
+@[expose] public def Site.program (s : Site) : Program :=
+  emit s.callee s.callerSlots s.callerSlots (1 + s.callee.arms.size) s.args
+    s.dsts s.resultTypes s.continuationOps s.results
+
+/-- Recognize the source shape from the actual SMIR module. The callee must be
+call-free, which `FromSmir.lower` certifies. -/
+@[expose] public def inspect (funcs : Array Func) (fid : FuncId) : Option Site := do
+  let caller ← funcs[fid]?
+  let 0 := caller.entry | none
+  let [⟨[], #[], .call target args dsts 1 []⟩, ⟨[], continuationOps, .ret results⟩] :=
+    caller.blocks.toList | none
+  let calleeFunc ← funcs[target]?
+  let callee ← FromSmir.lower calleeFunc
+  return ⟨caller.nVals, callee, args, calleeFunc.signature.params, dsts,
+    calleeFunc.signature.results, continuationOps, results⟩
+
+@[expose] public def lower (funcs : Array Func) (fid : FuncId) : Option Program := do
+  let site ← inspect funcs fid
+  if site.check then some site.program else none
+
+end Revold.Fmir.InlineFunc
