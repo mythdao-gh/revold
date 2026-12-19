@@ -650,4 +650,24 @@ public theorem stepRelJump (before after : Array Value) (p : Fmir.Program) (land
   | some bound => simp only [Rel, and_self]
 
 
+/-- The spliced arm at `1 + dst` runs the relocated body. -/
+public theorem splicedBody (before after : Array Value) (p : Fmir.Program) (landing : Nat)
+    (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
+    (dst : BlockId) (callee next : St) (a : Fmir.Arm)
+    (found : p.arms[dst]? = some a)
+    (fits : Smir.Relocate.fits callee.env.size a.ops = true)
+    (ran : runInstrsFrom callee a.ops 0 = .ok next) :
+    (emit p before.size before.size landing [] dsts types cont results).arms[1 + dst]? =
+        some (shiftArm before.size 1 landing a) ∧
+      runInstrsFrom (Relocate.embed before after callee)
+        (shiftArm before.size 1 landing a).ops 0 = .ok (Relocate.embed before after next) := by
+  refine ⟨?_, ?_⟩
+  · rw [show 1 + dst = dst + 1 from Nat.add_comm 1 dst]
+    exact armAt p before.size before.size landing [] dsts types cont results dst a found
+  · have h := bodyShift before after callee a fits
+    simp only [shiftArm]
+    rw [h, ran]
+    rfl
+
+
 end Revold.Theorems.InlineFunc
