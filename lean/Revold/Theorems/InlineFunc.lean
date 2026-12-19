@@ -571,7 +571,7 @@ public theorem jumpShiftGenNone (before after : Array Value) (p : Fmir.Program) 
 
 /-- One spliced step mirrors the callee's own FMIR step. Edges shift by one and
 embed the state; traps pass through. Returns are handled separately. -/
-public def Rel (before after : Array Value) : Fmir.Step → Fmir.Step → Prop
+@[expose] public def Rel (before after : Array Value) : Fmir.Step → Fmir.Step → Prop
   | .next dst' st', .next dst st => dst' = 1 + dst ∧ st' = Relocate.embed before after st
   | .trap t', .trap t => t' = t
   | _, _ => False
@@ -668,6 +668,138 @@ public theorem splicedBody (before after : Array Value) (p : Fmir.Program) (land
     simp only [shiftArm]
     rw [h, ran]
     rfl
+
+
+/-- The explicit shape of a shifted branch arm. Proved by `rfl`, so it is safe
+to rewrite with and makes the transfer match reduce concretely. -/
+public theorem shiftArmBranch (before landing : Nat) (params : List (ValId × Ty))
+    (ops : Array Instr) (cond : ValId) (yes no : BlockId) (ya na : List ValId) :
+    shiftArm before 1 landing ⟨params, ops, .branch cond yes ya no na⟩ =
+      ⟨params.map (fun q => (before + q.1, q.2)), ops.map (Smir.Relocate.instr before),
+        .branch (before + cond) (1 + yes) (ya.map (before + ·))
+          (1 + no) (na.map (before + ·))⟩ := rfl
+
+/-- A callee branch step corresponds to the spliced step, in whichever
+direction the condition sends it. -/
+public theorem stepRelBranch (before after : Array Value) (p : Fmir.Program) (landing : Nat)
+    (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
+    (good : Good p) (dst : BlockId) (callee next : St) (a b : Fmir.Arm)
+    (found : p.arms[dst]? = some a)
+    (fits : Smir.Relocate.fits callee.env.size a.ops = true)
+    (ran : runInstrsFrom callee a.ops 0 = .ok next)
+    (size : callee.env.size = p.nVals)
+    (cond : ValId) (yes no : BlockId) (ya na : List ValId)
+    (transferEq : a.transfer = .branch cond yes ya no na)
+    (room : cond < next.env.size)
+    (c : UInt32) (read : next.env[cond]? = some (.i32 c))
+    (targetFound : p.arms[if (c != 0) = true then yes else no]? = some b) :
+    Rel before after
+      (Fmir.step (emit p before.size before.size landing [] dsts types cont results).arms (1 + dst)
+        (Relocate.embed before after callee))
+      (Fmir.step p.arms dst callee) := by
+  obtain ⟨params, ops, tr⟩ := a
+  simp only at transferEq
+  subst transferEq
+  have nextSize := Relocate.runInstrs_size ops callee next ran
+  have allVals : (cond :: (ya ++ na)).all (· < p.nVals) = true := by
+    have t := good.transferRoom dst ⟨params, ops, .branch cond yes ya no na⟩ found
+    simpa [Fmir.InlineFunc.transferVals] using t
+  have valsRoom : (cond :: (ya ++ na)).all (· < next.env.size) = true := by
+    rw [nextSize, size]; exact allVals
+  have yaRoom : ya.all (· < next.env.size) = true :=
+    List.all_eq_true.mpr fun id hi =>
+      List.all_eq_true.mp valsRoom id (by
+        simp only [List.mem_cons, List.mem_append]; exact Or.inr (Or.inl hi))
+  have naRoom : na.all (· < next.env.size) = true :=
+    List.all_eq_true.mpr fun id hi =>
+      List.all_eq_true.mp valsRoom id (by
+        simp only [List.mem_cons, List.mem_append]; exact Or.inr (Or.inr hi))
+  have paramsRoom : (b.params.map Prod.fst).all (· < next.env.size) = true := by
+    have t := (good.params _ b targetFound).2
+    rw [nextSize, size]; exact t
+  -- The spliced arm, in explicit form.
+  have armEq : (emit p before.size before.size landing [] dsts types cont results).arms[1 + dst]? =
+      some ⟨params.map (fun q => (before.size + q.1, q.2)),
+        ops.map (Smir.Relocate.instr before.size),
+        .branch (before.size + cond) (1 + yes) (ya.map (before.size + ·))
+          (1 + no) (na.map (before.size + ·))⟩ := by
+    rw [show 1 + dst = dst + 1 from Nat.add_comm 1 dst]
+    rw [armAt p before.size before.size landing [] dsts types cont results dst
+      ⟨params, ops, .branch cond yes ya no na⟩ found]
+    exact congrArg (some ·) (shiftArmBranch before.size landing params ops cond yes no ya na)
+  have bodyRun : runInstrsFrom (Relocate.embed before after callee)
+      (ops.map (Smir.Relocate.instr before.size)) 0 = .ok (Relocate.embed before after next) := by
+    have h := bodyShift before after callee ⟨params, ops, .branch cond yes ya no na⟩ fits
+    simp only at h
+    rw [h, ran]
+    rfl
+  have condRead : (Relocate.embed before after next).env[before.size + cond]? = some (.i32 c) := by
+    rw [Relocate.readSlot before after next cond room, read]
+  have calleeStep : Fmir.step p.arms dst callee =
+      match Smir.bindArgs b.params (if (c != 0) = true then ya else na) next with
+      | some bound => Fmir.Step.next (if (c != 0) = true then yes else no) bound
+      | none => .trap .unreachable := by
+    unfold Fmir.step
+    rw [found]
+    dsimp only
+    rw [ran]
+    dsimp only
+    rw [read]
+    by_cases h : (c != 0) = true
+    · have f : p.arms[yes]? = some b := by rw [h] at targetFound; simpa using targetFound
+      simp only [h, ite_true]
+      unfold Fmir.jump
+      rw [f]
+      simp only [Option.bind_some]
+      rfl
+    · have z : (c != 0) = false := Bool.eq_false_iff.mpr h
+      have f : p.arms[no]? = some b := by rw [z] at targetFound; simpa using targetFound
+      simp only [z, Bool.false_eq_true, ite_false]
+      unfold Fmir.jump
+      rw [f]
+      simp only [Option.bind_some]
+      rfl
+  have splicedStep :
+      Fmir.step (emit p before.size before.size landing [] dsts types cont results).arms (1 + dst)
+        (Relocate.embed before after callee) =
+      match Smir.bindArgs b.params (if (c != 0) = true then ya else na) next with
+      | some bound => Fmir.Step.next (1 + (if (c != 0) = true then yes else no))
+          (Relocate.embed before after bound)
+      | none => .trap .unreachable := by
+    unfold Fmir.step
+    rw [armEq]
+    dsimp only
+    rw [bodyRun]
+    dsimp only
+    rw [condRead]
+    by_cases h : (c != 0) = true
+    · have f : p.arms[yes]? = some b := by rw [h] at targetFound; simpa using targetFound
+      simp only [h, ite_true]
+      cases hb : Smir.bindArgs b.params ya next with
+      | none =>
+        have jn := jumpShiftGenNone before after p landing before.size [] dsts types cont results
+          yes ya next b f yaRoom paramsRoom hb
+        rw [jn]
+      | some bound =>
+        have js := jumpShiftGen before after p landing before.size [] dsts types cont results
+          yes ya next bound b f yaRoom paramsRoom hb
+        rw [js]
+    · have z : (c != 0) = false := Bool.eq_false_iff.mpr h
+      have f : p.arms[no]? = some b := by rw [z] at targetFound; simpa using targetFound
+      simp only [z, Bool.false_eq_true, ite_false]
+      cases hb : Smir.bindArgs b.params na next with
+      | none =>
+        have jn := jumpShiftGenNone before after p landing before.size [] dsts types cont results
+          no na next b f naRoom paramsRoom hb
+        rw [jn]
+      | some bound =>
+        have js := jumpShiftGen before after p landing before.size [] dsts types cont results
+          no na next bound b f naRoom paramsRoom hb
+        rw [js]
+  rw [splicedStep, calleeStep]
+  cases Smir.bindArgs b.params (if (c != 0) = true then ya else na) next with
+  | none => simp only [Rel]
+  | some bound => simp only [Rel, and_self]
 
 
 end Revold.Theorems.InlineFunc
