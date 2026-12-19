@@ -388,4 +388,102 @@ public theorem landingStep (p : Fmir.Program) (dsts : List ValId) (types : List 
     rw [readPrefixDrop next.env past results (.i32 0) room]
 
 
+/-- The returning case as a conditional: the landing jump fires only when the
+callee's result types match `types`, and a mismatch traps. This mirrors the
+type check in `execCall`, so the run correspondence can case on it. -/
+public theorem stepShiftRetIte (before after : Array Value) (p : Fmir.Program)
+    (dst : BlockId) (callee next : St) (a : Fmir.Arm) (found : p.arms[dst]? = some a)
+    (fits : Smir.Relocate.fits callee.env.size a.ops = true)
+    (ran : runInstrsFrom callee a.ops 0 = .ok next)
+    (vals : List ValId) (transferEq : a.transfer = .ret vals)
+    (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
+    (reads : vals.all (· < next.env.size) = true)
+    (room : dsts.all (· < before.size) = true)
+    (unique : dsts.Nodup) (arity : dsts.length = types.length) :
+    Fmir.step (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms (1 + dst)
+        (Relocate.embed before after callee) =
+      if (vals.map (fun id => next.env[id]?.getD (.i32 0))).map Value.ty = types then
+        match Smir.bindDsts ⟨before, next.mem⟩ dsts
+            (vals.map (fun id => next.env[id]?.getD (.i32 0))) with
+        | some bound => .next (p.arms.size + 1) (Relocate.embed bound.env after next)
+        | none => .trap .unreachable
+      else .trap .unreachable := by
+  have body := bodyShift before after callee a fits
+  unfold Fmir.step
+  rw [show 1 + dst = dst + 1 from Nat.add_comm 1 dst]
+  rw [armAt p before.size before.size (p.arms.size + 1) [] dsts types cont results dst a found]
+  obtain ⟨params, ops, tr⟩ := a
+  simp only at transferEq
+  subst transferEq
+  simp only [shiftArm, shiftTransfer, body, ran, Except.map]
+  unfold Fmir.jump
+  rw [Fmir.InlineFunc.emit_landing p before.size before.size (p.arms.size + 1) [] dsts types cont results]
+  simp only [Option.bind_some]
+  rw [Relocate.bindResults before after next vals dsts types reads room unique arity]
+  by_cases typed : (vals.map (fun id => next.env[id]?.getD (.i32 0))).map Value.ty = types
+  · rw [ite_eq_left typed, ite_eq_left typed]
+    cases Smir.bindDsts (⟨before, next.mem⟩ : St) dsts
+        (vals.map (fun id => next.env[id]?.getD (.i32 0))) <;> rfl
+  · rw [ite_eq_right typed, ite_eq_right typed]
+
+/-- A spliced branch whose condition is a nonzero `i32` takes the relocated
+`yes` edge. Unlike `stepShiftBranch`, the condition value is arbitrary. -/
+public theorem stepShiftBranchTrue (before after : Array Value) (p : Fmir.Program) (landing : Nat)
+    (dst : BlockId) (callee next bound : St) (a b : Fmir.Arm)
+    (found : p.arms[dst]? = some a)
+    (fits : Smir.Relocate.fits callee.env.size a.ops = true)
+    (ran : runInstrsFrom callee a.ops 0 = .ok next)
+    (cond : ValId) (yes no : BlockId) (ya na : List ValId)
+    (transferEq : a.transfer = .branch cond yes ya no na)
+    (room : cond < next.env.size)
+    (c : UInt32) (read : next.env[cond]? = some (.i32 c)) (nz : (c != 0) = true)
+    (targetFound : p.arms[yes]? = some b)
+    (jroom : ya.all (· < next.env.size) = true)
+    (paramsRoom : (b.params.map Prod.fst).all (· < next.env.size) = true)
+    (boundArgs : Smir.bindArgs b.params ya next = some bound) :
+    Fmir.step (emit p 0 before.size landing [] [] [] #[] []).arms (1 + dst)
+        (Relocate.embed before after callee) =
+      .next (1 + yes) (Relocate.embed before after bound) := by
+  have body := bodyShift before after callee a fits
+  unfold Fmir.step
+  rw [show 1 + dst = dst + 1 from Nat.add_comm 1 dst]
+  rw [armAt p 0 before.size landing [] [] [] #[] [] dst a found]
+  obtain ⟨params, ops, tr⟩ := a
+  simp only at transferEq
+  subst transferEq
+  simp only [shiftArm, shiftTransfer, body, ran, Except.map]
+  rw [Relocate.readSlot before after next cond room, read]
+  simp only [nz, ite_true]
+  exact jumpShift before after p landing yes ya next bound b targetFound jroom paramsRoom boundArgs
+
+/-- A spliced branch whose condition is zero takes the relocated `no` edge. -/
+public theorem stepShiftBranchFalse (before after : Array Value) (p : Fmir.Program) (landing : Nat)
+    (dst : BlockId) (callee next bound : St) (a b : Fmir.Arm)
+    (found : p.arms[dst]? = some a)
+    (fits : Smir.Relocate.fits callee.env.size a.ops = true)
+    (ran : runInstrsFrom callee a.ops 0 = .ok next)
+    (cond : ValId) (yes no : BlockId) (ya na : List ValId)
+    (transferEq : a.transfer = .branch cond yes ya no na)
+    (room : cond < next.env.size)
+    (c : UInt32) (read : next.env[cond]? = some (.i32 c)) (z : (c != 0) = false)
+    (targetFound : p.arms[no]? = some b)
+    (jroom : na.all (· < next.env.size) = true)
+    (paramsRoom : (b.params.map Prod.fst).all (· < next.env.size) = true)
+    (boundArgs : Smir.bindArgs b.params na next = some bound) :
+    Fmir.step (emit p 0 before.size landing [] [] [] #[] []).arms (1 + dst)
+        (Relocate.embed before after callee) =
+      .next (1 + no) (Relocate.embed before after bound) := by
+  have body := bodyShift before after callee a fits
+  unfold Fmir.step
+  rw [show 1 + dst = dst + 1 from Nat.add_comm 1 dst]
+  rw [armAt p 0 before.size landing [] [] [] #[] [] dst a found]
+  obtain ⟨params, ops, tr⟩ := a
+  simp only at transferEq
+  subst transferEq
+  simp only [shiftArm, shiftTransfer, body, ran, Except.map]
+  rw [Relocate.readSlot before after next cond room, read]
+  simp only [z, Bool.false_eq_true, ite_false]
+  exact jumpShift before after p landing no na next bound b targetFound jroom paramsRoom boundArgs
+
+
 end Revold.Theorems.InlineFunc
