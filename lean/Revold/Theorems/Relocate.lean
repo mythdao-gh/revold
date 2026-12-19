@@ -362,6 +362,53 @@ public theorem jumpStep (before after : Array Value) (callee : St)
       cases bindDsts (⟨before, next.mem⟩ : St) dsts (ids.map (fun id => next.env[id]?.getD (.i32 0))) <;> rfl
     · rw [ite_eq_right typed, ite_eq_right typed]
 
+section Args
+
+/-- Successful self-read of in-bounds slots gives the defaulted value list. -/
+public theorem readsSelf (st : St) (ids : List ValId)
+    (checked : ids.all (fun id => id < st.env.size) = true) :
+    ids.mapM (fun id => st.env[id]?) =
+      some (ids.map (fun id => st.env[id]?.getD (Value.i32 0))) := by
+  induction ids with
+  | nil => rfl
+  | cons id rest ih =>
+    simp only [List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at checked
+    simp only [List.map_cons, List.mapM_cons, Array.getElem?_eq_getElem checked.1, ih checked.2]
+    rfl
+
+/-- A successful read of a slot list puts every slot in bounds. -/
+public theorem allInBounds (st : St) (ids : List ValId) (vals : List Value)
+    (read : ids.mapM (fun id => st.env[id]?) = some vals) :
+    ids.all (fun id => id < st.env.size) = true := by
+  induction ids generalizing vals with
+  | nil => rfl
+  | cons a as ih =>
+    rw [List.mapM_cons] at read
+    cases ha : st.env[a]? with
+    | none =>
+      rw [ha] at read
+      simp only [Bind.bind, Option.bind] at read
+      cases read
+    | some v =>
+      rw [ha] at read
+      cases ht : as.mapM (fun id => st.env[id]?) with
+      | none =>
+        rw [ht] at read
+        simp only [Bind.bind, Option.bind] at read
+        cases read
+      | some rest =>
+        rw [ht] at read
+        simp only [Bind.bind, Option.bind, Option.pure_def, Option.some.injEq] at read
+        subst read
+        rw [List.all_cons, Bool.and_eq_true]
+        refine ⟨?_, ih rest ht⟩
+        apply decide_eq_true
+        exact Nat.lt_of_not_le (fun h => by
+          rw [Array.getElem?_eq_none h] at ha
+          cases ha)
+
+end Args
+
 section Frame
 
 /-- The environment of an embedded frame depends only on the environments. -/
@@ -369,5 +416,78 @@ public theorem embed_env (before after : Array Value) (st next : St) :
     (embed before after { st with env := next.env }).env = (embed before after next).env := rfl
 
 end Frame
+
+/-- The destination `Nodup` check is invariant under shifting. -/
+public theorem nodupShift (base : Nat) (dsts : List ValId) :
+    dsts.Nodup → (dsts.map (base + ·)).Nodup := by
+  induction dsts with
+  | nil => simp
+  | cons a as ih =>
+    intro h
+    rw [List.map_cons, List.nodup_cons] at *
+    refine ⟨?_, ih h.2⟩
+    intro hmem
+    obtain ⟨x, hxmem, hxeq⟩ := List.mem_map.mp hmem
+    exact h.1 (Nat.add_left_cancel hxeq ▸ hxmem)
+
+/-- Converse of `nodupShift`. -/
+public theorem nodupShiftIff (base : Nat) (dsts : List ValId) :
+    (dsts.map (base + ·)).Nodup → dsts.Nodup := by
+  induction dsts with
+  | nil => simp
+  | cons a as ih =>
+    intro h
+    rw [List.map_cons, List.nodup_cons] at h
+    rw [List.nodup_cons]
+    exact ⟨fun hmem => h.1 (List.mem_map.mpr ⟨a, hmem, rfl⟩), ih h.2⟩
+
+/-- The destination `Nodup` check is exactly invariant under shifting. -/
+public theorem checkShift (base : Nat) (dsts : List ValId) :
+    (dsts.map (base + ·)).Nodup = dsts.Nodup := by
+  by_cases h : dsts.Nodup
+  · simp only [h, nodupShift base dsts h]
+  · have : ¬ (dsts.map (base + ·)).Nodup := fun hs => h (nodupShiftIff base dsts hs)
+    simp only [h, this]
+
+/-- Argument reads commute with frame embedding: the shifted read of the
+embedded frame yields the same value list as reading the original frame. -/
+public theorem readsFrame (before after : Array Value) (st : St) (args : List ValId)
+    (room : args.all (fun a => a < st.env.size) = true) :
+    (args.map (before.size + ·)).mapM (fun id => (embed before after st).env[id]?) =
+      args.mapM (fun id => st.env[id]?) := by
+  induction args with
+  | nil => rfl
+  | cons a as ih =>
+    simp only [List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at room
+    simp only [List.map_cons, List.mapM_cons, readSlot before after st a room.1, ih room.2]
+
+/-- Binding relocated block parameters into an embedded frame writes only the
+private callee slots, so it equals binding into the standalone frame and then
+embedding. -/
+public theorem bindArgsFrame (before after : Array Value) (st : St)
+    (params : List (ValId × Ty)) (args : List ValId)
+    (room : args.all (fun a => a < st.env.size) = true)
+    (dstsRoom : (params.map Prod.fst).all (· < st.env.size) = true) :
+    bindArgs (params.map (fun p => (before.size + p.1, p.2))) (args.map (before.size + ·))
+        (embed before after st) =
+      (bindArgs params args st).map (embed before after) := by
+  have reads := readsFrame before after st args room
+  have selfReads := readsSelf st args room
+  have tyEq : ((params.map (fun p => (before.size + p.1, p.2))).map Prod.snd) = params.map Prod.snd := by
+    simp
+  have fstEq : ((params.map (fun p => (before.size + p.1, p.2))).map Prod.fst) =
+      (params.map Prod.fst).map (before.size + ·) := by simp
+  have condEq : ((params.map Prod.fst).map (before.size + ·)).Nodup = (params.map Prod.fst).Nodup :=
+    checkShift before.size (params.map Prod.fst)
+  simp only [bindArgs, reads, selfReads, tyEq, fstEq, Bind.bind, Option.bind, condEq]
+  by_cases ok : List.map Value.ty (List.map (fun id => st.env[id]?.getD (Value.i32 0)) args) =
+      params.map Prod.snd ∧ (params.map Prod.fst).Nodup
+  · rw [ite_eq_left ok, ite_eq_left ok]
+    exact bindFrame before after st (params.map Prod.fst)
+      (List.map (fun id => st.env[id]?.getD (Value.i32 0)) args) dstsRoom
+  · rw [ite_eq_right ok, ite_eq_right ok]
+    rfl
+
+
 
 end Revold.Theorems.Relocate
