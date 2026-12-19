@@ -40,6 +40,27 @@ and continuation arm; `args` are the values the dispatch arm passes. -/
       p.arms.map (shiftArm base 1 landing) ++
       #[⟨dsts.zip resultTypes, continuationOps, .ret results⟩]⟩
 
+/-- The first spliced arm dispatches into the relocated callee entry. -/
+public theorem emit_entry (p : Program) (callerSlots base landing : Nat) (args : List ValId)
+    (dsts : List ValId) (resultTypes : List Ty) (continuationOps : Array Instr)
+    (results : List ValId) :
+    (emit p callerSlots base landing args dsts resultTypes continuationOps results).arms[0]? =
+      some ⟨[], #[], .jump (1 + p.entry) args⟩ := by
+  unfold emit
+  show (List.toArray _)[0]? = _
+  simp
+
+/-- The spliced landing arm follows the relocated callee. -/
+public theorem emit_landing (p : Program) (callerSlots base landing : Nat) (args : List ValId)
+    (dsts : List ValId) (resultTypes : List Ty) (continuationOps : Array Instr)
+    (results : List ValId) :
+    (emit p callerSlots base landing args dsts resultTypes continuationOps results).arms[
+        p.arms.size + 1]? =
+      some ⟨dsts.zip resultTypes, continuationOps, .ret results⟩ := by
+  unfold emit
+  show (List.toArray _)[p.arms.size + 1]? = _
+  simp
+
 /-- One direct call to a call-free callee, followed by a return block. -/
 public structure Site where
   callerSlots : Nat
