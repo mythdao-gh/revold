@@ -362,4 +362,12 @@ public theorem jumpStep (before after : Array Value) (callee : St)
       cases bindDsts (⟨before, next.mem⟩ : St) dsts (ids.map (fun id => next.env[id]?.getD (.i32 0))) <;> rfl
     · rw [ite_eq_right typed, ite_eq_right typed]
 
+section Frame
+
+/-- The environment of an embedded frame depends only on the environments. -/
+public theorem embed_env (before after : Array Value) (st next : St) :
+    (embed before after { st with env := next.env }).env = (embed before after next).env := rfl
+
+end Frame
+
 end Revold.Theorems.Relocate
