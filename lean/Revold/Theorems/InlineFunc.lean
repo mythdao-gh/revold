@@ -486,4 +486,36 @@ public theorem stepShiftBranchFalse (before after : Array Value) (p : Fmir.Progr
   exact jumpShift before after p landing no na next bound b targetFound jroom paramsRoom boundArgs
 
 
+/-- Writing a list of slots never resizes the environment. -/
+public theorem foldl_set_size (writes : List (ValId × Value)) (env : Array Value) :
+    (writes.foldl (fun (a : Array Value) p => a.setIfInBounds p.1 p.2) env).size = env.size := by
+  induction writes generalizing env with
+  | nil => rfl
+  | cons w rest ih => simp only [List.foldl_cons, ih, Array.size_setIfInBounds]
+
+/-- Binding destinations preserves the frame size, on success. -/
+public theorem bindDsts_size (st : St) (dsts : List ValId) (vals : List Value) (bound : St)
+    (h : Smir.bindDsts st dsts vals = some bound) : bound.env.size = st.env.size := by
+  unfold Smir.bindDsts at h
+  split at h
+  · cases h
+    exact foldl_set_size (dsts.zip vals) st.env
+  · contradiction
+
+/-- Binding parameters preserves the frame size, on success. -/
+public theorem bindArgs_size (params : List (ValId × Ty)) (args : List ValId)
+    (st bound : St) (h : Smir.bindArgs params args st = some bound) :
+    bound.env.size = st.env.size := by
+  unfold Smir.bindArgs at h
+  cases hm : args.mapM (fun id => st.env[id]?) with
+  | none =>
+    simp only [hm, Bind.bind, Option.bind] at h
+    contradiction
+  | some vals =>
+    simp only [hm, Bind.bind, Option.bind] at h
+    split at h
+    · exact bindDsts_size _ _ _ _ h
+    · contradiction
+
+
 end Revold.Theorems.InlineFunc
