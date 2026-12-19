@@ -72,14 +72,28 @@ public structure Site where
   continuationOps : Array Instr
   results : List ValId
 
-/-- Every slot the callee reads or writes must be private, and every callee
+/-- Every value id a call-free transfer names. Relocation shifts these, so an
+out-of-range id would read a neighbouring frame's slot instead of the callee's
+own (where the SMIR executor would trap or default). -/
+@[expose] public def transferVals : Transfer → List ValId
+  | .jump _ args => args
+  | .branch cond _ yes _ no => cond :: yes ++ no
+  | .select sel _ _ args => sel :: args
+  | .selectChecked sel _ args => sel :: args
+  | .ret vals => vals
+
+/-- Every slot the callee reads or writes must be private, every transfer
+operand and parameter id must belong to the callee's frame, and every callee
 parameter list must be duplicate-free before binding is proven. -/
 @[expose] public def Site.check (s : Site) : Bool :=
   s.args.all (· < s.callerSlots) &&
   decide (s.args.length = s.paramTypes.length ∧ s.paramTypes.length ≤ s.callee.nVals) &&
   s.dsts.all (· < s.callerSlots) && decide (s.dsts.Nodup ∧ s.dsts.length = s.resultTypes.length) &&
   s.callee.arms.all (fun a =>
-    (a.params.map Prod.fst).Nodup && Smir.Relocate.fits s.callee.nVals a.ops)
+    (a.params.map Prod.fst).Nodup &&
+    (a.params.map Prod.fst).all (· < s.callee.nVals) &&
+    (transferVals a.transfer).all (· < s.callee.nVals) &&
+    Smir.Relocate.fits s.callee.nVals a.ops)
 
 @[expose] public def Site.program (s : Site) : Program :=
   emit s.callee s.callerSlots s.callerSlots (1 + s.callee.arms.size) s.args

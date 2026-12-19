@@ -70,8 +70,18 @@ call-free control flow. `Smir.Relocate.term` and `block` relocate terminators
 and whole blocks, and `Fmir.InlineFunc.emit` places the relocated callee arms
 between a dispatch arm and a landing arm; every callee return becomes a jump
 to the landing arm. `armAt`, `emit_entry`, and `emit_landing` prove that
-layout. The execution-preservation theorem is still open, so `InlineFunc.lower`
-is deliberately not presented as certified.
+layout, and `Relocate.bindArgsFrame` proves relocated argument binding stays
+inside the private frame. The execution-preservation theorem is still open, so
+`InlineFunc.lower` is deliberately not presented as certified.
+
+`Site.check` requires every slot a callee names — parameters, instruction
+operands, and *transfer* operands — to lie inside the callee's own frame. This
+is not cosmetic: the SMIR executor reads an absent slot as a defaulted value
+(a `.ret` of an out-of-range id yields `i32 0`), whereas the relocated slot
+would address a neighbouring frame. Without the transfer-operand bound, a
+callee such as `nVals := 1` returning slot `5` would make the splice trap
+`unreachable` where SMIR returns `0`. `CompilerRegression`'s
+`badReturnCallee` guard pins this refusal.
 
 ## Finite schedule
 

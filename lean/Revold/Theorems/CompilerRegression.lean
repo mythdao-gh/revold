@@ -591,6 +591,22 @@ private def spliceAgrees (arg : Smir.Value) : Bool :=
 #guard spliceAgrees (.i32 1)
 #guard spliceAgrees (.i32 0)
 
+-- A callee returning a slot outside its own frame is refused: SMIR's read of
+-- an absent slot defaults, whereas a relocated slot would fall out of the
+-- private frame, so the splice must not silently reinterpret it.
+private def badReturnCallee : Smir.Func :=
+  { signature := ⟨[], [.i32]⟩, nVals := 1, entry := 0
+    blocks := #[⟨[], #[], .ret [5]⟩]
+    loopBounds := [] }
+
+private def badReturnCaller : Smir.Func :=
+  { signature := ⟨[], [.i32]⟩, nVals := 1, entry := 0
+    blocks := #[⟨[], #[], .call 1 [] [0] 1 []⟩,
+                ⟨[], #[], .ret [0]⟩]
+    loopBounds := [] }
+
+#guard (Fmir.InlineFunc.lower #[badReturnCaller, badReturnCallee] 0).isNone
+
 -- Correct length and a correct final row are insufficient: the middle
 -- row must also satisfy the local transition, even after a return.
 example : ¬ Fmir.Schedule.Accepts paddingProgram 3 [] zeroWord
