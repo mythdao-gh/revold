@@ -149,4 +149,72 @@ public theorem stepShiftJump (before after : Array Value) (p : Fmir.Program) (la
   exact jumpShift before after p landing target jargs next bound b targetFound room paramsRoom boundArgs
 
 
+/-- A spliced callee arm ending in a conditional branch reads the private
+condition, so it takes the same edge as the callee's own branch. -/
+public theorem stepShiftBranch (before after : Array Value) (p : Fmir.Program) (landing : Nat)
+    (dst : BlockId) (callee next bound : St) (a b : Fmir.Arm)
+    (found : p.arms[dst]? = some a)
+    (fits : Smir.Relocate.fits callee.env.size a.ops = true)
+    (ran : runInstrsFrom callee a.ops 0 = .ok next)
+    (cond : ValId) (yes no : BlockId) (ya na : List ValId)
+    (transferEq : a.transfer = .branch cond yes ya no na)
+    (room : cond < next.env.size)
+    (truthy : next.env[cond]? = some (.i32 1))
+    (targetFound : p.arms[yes]? = some b)
+    (jroom : ya.all (· < next.env.size) = true)
+    (paramsRoom : (b.params.map Prod.fst).all (· < next.env.size) = true)
+    (boundArgs : Smir.bindArgs b.params ya next = some bound) :
+    Fmir.step (emit p 0 before.size landing [] [] [] #[] []).arms (1 + dst)
+        (Relocate.embed before after callee) =
+      .next (1 + yes) (Relocate.embed before after bound) := by
+  have body := bodyShift before after callee a fits
+  unfold Fmir.step
+  rw [show 1 + dst = dst + 1 from Nat.add_comm 1 dst]
+  rw [armAt p 0 before.size landing [] [] [] #[] [] dst a found]
+  obtain ⟨params, ops, tr⟩ := a
+  simp only at transferEq
+  subst transferEq
+  simp only [shiftArm, shiftTransfer, body, ran, Except.map]
+  rw [Relocate.readSlot before after next cond room, truthy]
+  exact jumpShift before after p landing yes ya next bound b targetFound jroom paramsRoom boundArgs
+
+
+/-- A spliced callee arm ending in a switch reads the private scrutinee and
+takes the relocated target. -/
+public theorem stepShiftSwitch (before after : Array Value) (p : Fmir.Program) (landing : Nat)
+    (dst : BlockId) (callee next bound : St) (a b : Fmir.Arm)
+    (found : p.arms[dst]? = some a)
+    (fits : Smir.Relocate.fits callee.env.size a.ops = true)
+    (ran : runInstrsFrom callee a.ops 0 = .ok next)
+    (sel : ValId) (targets : Array BlockId) (fallback : BlockId) (sargs : List ValId)
+    (transferEq : a.transfer = .select sel targets fallback sargs)
+    (room : sel < next.env.size)
+    (c : UInt32) (read : next.env[sel]? = some (.i32 c))
+    (targetFound : p.arms[targets[c.toNat]?.getD fallback]? = some b)
+    (jroom : sargs.all (· < next.env.size) = true)
+    (paramsRoom : (b.params.map Prod.fst).all (· < next.env.size) = true)
+    (boundArgs : Smir.bindArgs b.params sargs next = some bound) :
+    Fmir.step (emit p 0 before.size landing [] [] [] #[] []).arms (1 + dst)
+        (Relocate.embed before after callee) =
+      .next (1 + targets[c.toNat]?.getD fallback) (Relocate.embed before after bound) := by
+  have body := bodyShift before after callee a fits
+  unfold Fmir.step
+  rw [show 1 + dst = dst + 1 from Nat.add_comm 1 dst]
+  rw [armAt p 0 before.size landing [] [] [] #[] [] dst a found]
+  obtain ⟨params, ops, tr⟩ := a
+  simp only at transferEq
+  subst transferEq
+  simp only [shiftArm, shiftTransfer, body, ran, Except.map]
+  rw [Relocate.readSlot before after next sel room, read]
+  have targetIdx : (targets.map (fun x => 1 + x))[c.toNat]?.getD (1 + fallback) =
+      1 + (targets[c.toNat]?.getD fallback) := by
+    rw [Array.getElem?_map]
+    cases h : targets[c.toNat]? with
+    | none => simp
+    | some v => simp
+  simp only [targetIdx]
+  exact jumpShift before after p landing (targets[c.toNat]?.getD fallback) sargs next bound b
+    targetFound jroom paramsRoom boundArgs
+
+
 end Revold.Theorems.InlineFunc
