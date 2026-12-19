@@ -63,4 +63,18 @@ public theorem jumpShift (before after : Array Value) (p : Fmir.Program) (landin
   rw [bridge, boundArgs]
   rfl
 
+/-- A spliced callee arm whose body traps produces the same trap. -/
+public theorem stepShiftError (before after : Array Value) (p : Fmir.Program) (landing : Nat)
+    (dst : BlockId) (callee : St) (a : Fmir.Arm) (found : p.arms[dst]? = some a)
+    (fits : Smir.Relocate.fits callee.env.size a.ops = true) (t : Trap)
+    (ran : runInstrsFrom callee a.ops 0 = .error t) :
+    Fmir.step (emit p 0 before.size landing [] [] [] #[] []).arms (1 + dst)
+        (Relocate.embed before after callee) = .trap t := by
+  have body := bodyShift before after callee a fits
+  unfold Fmir.step
+  rw [show 1 + dst = dst + 1 from Nat.add_comm 1 dst]
+  rw [armAt p 0 before.size landing [] [] [] #[] [] dst a found]
+  obtain ⟨params, ops, transfer⟩ := a
+  simp only [shiftArm, body, ran, Except.map]
+
 end Revold.Theorems.InlineFunc
