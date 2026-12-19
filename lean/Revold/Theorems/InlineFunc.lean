@@ -991,4 +991,34 @@ public theorem landingRun (p : Fmir.Program) (dsts : List ValId) (types : List T
   | ok next => rfl
 
 
+/-- A spliced callee contains no checked-indirect transfer. -/
+public def NoChecked (p : Fmir.Program) : Prop :=
+  ∀ (i : Nat) (a : Fmir.Arm), p.arms[i]? = some a →
+    ∀ sel targets sargs, a.transfer ≠ .selectChecked sel targets sargs
+
+/-- `Rel` in equation form, for a callee edge: the spliced step shifts the
+target by one and embeds the successor state. -/
+public theorem relNext {before after : Array Value} {s' : Fmir.Step} {dst : BlockId}
+    {st : St} (h : Rel before after s' (.next dst st)) :
+    s' = .next (1 + dst) (Relocate.embed before after st) := by
+  cases s' with
+  | next dst' st' =>
+    simp only [Rel] at h
+    obtain ⟨rfl, rfl⟩ := h
+    rfl
+  | ret v m => simp only [Rel] at h
+  | trap t' => simp only [Rel] at h
+
+/-- `Rel` in equation form, for a callee trap. -/
+public theorem relTrap {before after : Array Value} {s' : Fmir.Step} {t : Trap}
+    (h : Rel before after s' (.trap t)) : s' = .trap t := by
+  cases s' with
+  | next dst' st' => simp only [Rel] at h
+  | ret v m => simp only [Rel] at h
+  | trap t' =>
+    simp only [Rel] at h
+    subst h
+    rfl
+
+
 end Revold.Theorems.InlineFunc
