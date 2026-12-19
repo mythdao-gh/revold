@@ -569,4 +569,85 @@ public theorem jumpShiftGenNone (before after : Array Value) (p : Fmir.Program) 
     (armAt p cs before.size landing eargs dsts types cont results dst a found) rfl room paramsRoom failed
 
 
+/-- One spliced step mirrors the callee's own FMIR step. Edges shift by one and
+embed the state; traps pass through. Returns are handled separately. -/
+public def Rel (before after : Array Value) : Fmir.Step → Fmir.Step → Prop
+  | .next dst' st', .next dst st => dst' = 1 + dst ∧ st' = Relocate.embed before after st
+  | .trap t', .trap t => t' = t
+  | _, _ => False
+
+/-- A callee `jump` step, taken or trapping, corresponds to the spliced step. -/
+public theorem stepRelJump (before after : Array Value) (p : Fmir.Program) (landing : Nat)
+    (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
+    (good : Good p) (dst : BlockId) (callee next : St) (a b : Fmir.Arm)
+    (found : p.arms[dst]? = some a)
+    (fits : Smir.Relocate.fits callee.env.size a.ops = true)
+    (ran : runInstrsFrom callee a.ops 0 = .ok next)
+    (size : callee.env.size = p.nVals)
+    (target : BlockId) (jargs : List ValId) (transferEq : a.transfer = .jump target jargs)
+    (targetFound : p.arms[target]? = some b) :
+    Rel before after
+      (Fmir.step (emit p before.size before.size landing [] dsts types cont results).arms (1 + dst)
+        (Relocate.embed before after callee))
+      (Fmir.step p.arms dst callee) := by
+  obtain ⟨params, ops, tr⟩ := a
+  simp only at transferEq
+  subst transferEq
+  have nextSize := Relocate.runInstrs_size ops callee next ran
+  -- Room facts, from `Good` and the callee's own run size.
+  have jroomC : jargs.all (· < callee.env.size) = true := by
+    have t : jargs.all (· < p.nVals) = true :=
+      good.transferRoom dst ⟨params, ops, .jump target jargs⟩ found
+    rw [← size] at t
+    exact t
+  have paramsRoomC : (b.params.map Prod.fst).all (· < callee.env.size) = true := by
+    have t := (good.params target b targetFound).2
+    rw [← size] at t
+    exact t
+  have jroom : jargs.all (· < next.env.size) = true := by rw [nextSize]; exact jroomC
+  have paramsRoom : (b.params.map Prod.fst).all (· < next.env.size) = true := by
+    rw [nextSize]; exact paramsRoomC
+  -- The callee's own step.
+  have calleeStep : Fmir.step p.arms dst callee =
+      match Smir.bindArgs b.params jargs next with
+      | some bound => Fmir.Step.next target bound
+      | none => .trap .unreachable := by
+    unfold Fmir.step
+    rw [found]
+    dsimp only
+    rw [ran]
+    dsimp only
+    unfold Fmir.jump
+    rw [targetFound]
+    simp only [Option.bind_some]
+    rfl
+  -- The spliced step, matching on the same binding.
+  have splicedStep :
+      Fmir.step (emit p before.size before.size landing [] dsts types cont results).arms (1 + dst)
+        (Relocate.embed before after callee) =
+      match Smir.bindArgs b.params jargs next with
+      | some bound => Fmir.Step.next (1 + target) (Relocate.embed before after bound)
+      | none => .trap .unreachable := by
+    unfold Fmir.step
+    rw [show 1 + dst = dst + 1 from Nat.add_comm 1 dst]
+    rw [armAt p before.size before.size landing [] dsts types cont results dst
+      ⟨params, ops, .jump target jargs⟩ found]
+    dsimp only
+    simp only [shiftArm, shiftTransfer]
+    rw [bodyShift before after callee ⟨params, ops, .jump target jargs⟩ fits, ran]
+    dsimp only [Except.map]
+    unfold Fmir.jump
+    cases hb : Smir.bindArgs b.params jargs next with
+    | none =>
+      exact jumpShiftGenNone before after p landing before.size [] dsts types cont results target
+        jargs next b targetFound jroom paramsRoom hb
+    | some bound =>
+      exact jumpShiftGen before after p landing before.size [] dsts types cont results target jargs
+        next bound b targetFound jroom paramsRoom hb
+  rw [splicedStep, calleeStep]
+  cases Smir.bindArgs b.params jargs next with
+  | none => simp only [Rel]
+  | some bound => simp only [Rel, and_self]
+
+
 end Revold.Theorems.InlineFunc
