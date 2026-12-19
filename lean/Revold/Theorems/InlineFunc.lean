@@ -243,4 +243,76 @@ public theorem runInstrsPrefix (st next : St) (past : Array Value) (ops : Array 
   simp only [Except.map, Relocate.embed, Array.empty_append]
 
 
+/-- Binding relocated parameters from *caller-side* arguments: the argument
+ids are read from the caller prefix unchanged, while the parameter slots are
+relocated into the private frame. This is what the dispatch arm does. -/
+public theorem bindArgsPrefix (before after : Array Value) (frame : St)
+    (params : List (ValId × Ty)) (args : List ValId)
+    (room : args.all (· < before.size) = true)
+    (frameRoom : (params.map Prod.fst).all (· < frame.env.size) = true) :
+    Smir.bindArgs (params.map (fun p => (before.size + p.1, p.2))) args
+        (Relocate.embed before after frame) =
+      let vals := args.map (fun id => before[id]?.getD (.i32 0))
+      if vals.map Value.ty = params.map Prod.snd ∧ (params.map Prod.fst).Nodup then
+        (Smir.bindDsts frame (params.map Prod.fst) vals).map (Relocate.embed before after)
+      else none := by
+  have read : args.mapM (fun id => (Relocate.embed before after frame).env[id]?) =
+      args.mapM (fun id => before[id]?) := by
+    simp only [Relocate.embed, Array.append_assoc]
+    exact Relocate.readPrefix ⟨before, frame.mem⟩ (frame.env ++ after) args room
+  have selfReads := Relocate.readsSelf ⟨before, frame.mem⟩ args room
+  have tyEq : ((params.map (fun p => (before.size + p.1, p.2))).map Prod.snd) = params.map Prod.snd := by
+    simp
+  have fstEq : ((params.map (fun p => (before.size + p.1, p.2))).map Prod.fst) =
+      (params.map Prod.fst).map (before.size + ·) := by simp
+  have condEq : ((params.map Prod.fst).map (before.size + ·)).Nodup = (params.map Prod.fst).Nodup :=
+    Relocate.checkShift before.size (params.map Prod.fst)
+  simp only [Smir.bindArgs, read, selfReads, tyEq, fstEq, Bind.bind, Option.bind, condEq]
+  by_cases ok : List.map Value.ty
+        (List.map (fun id => before[id]?.getD (Value.i32 0)) args) = params.map Prod.snd ∧
+      (params.map Prod.fst).Nodup
+  · rw [ite_eq_left ok, ite_eq_left ok]
+    exact Relocate.bindFrame before after frame (params.map Prod.fst)
+      (List.map (fun id => before[id]?.getD (Value.i32 0)) args) frameRoom
+  · rw [ite_eq_right ok, ite_eq_right ok]
+
+
+/-- The dispatch arm enters the callee's relocated entry. It reads its
+arguments from the caller prefix (unshifted, hence `bindArgsPrefix`) and binds
+them into the shifted entry parameters inside the private frame. -/
+public theorem enterStep (before after : Array Value) (p : Fmir.Program) (landing : Nat)
+    (caller : St) (args : List ValId) (entry : Fmir.Arm) (params : List (ValId × Ty))
+    (entryFound : p.arms[p.entry]? = some entry) (entryParams : entry.params = params)
+    (room : args.all (· < before.size) = true)
+    (frameRoom : (params.map Prod.fst).all (· < caller.env.size) = true) :
+    Fmir.step (emit p before.size before.size landing args [] [] #[] []).arms 0
+        (Relocate.embed before after caller) =
+      let vals := args.map (fun id => before[id]?.getD (.i32 0))
+      if vals.map Value.ty = params.map Prod.snd ∧ (params.map Prod.fst).Nodup then
+        match Smir.bindDsts caller (params.map Prod.fst) vals with
+        | some bound => .next (1 + p.entry) (Relocate.embed before after bound)
+        | none => .trap .unreachable
+      else .trap .unreachable := by
+  have dispatch := Fmir.InlineFunc.emit_entry p before.size before.size landing args [] [] #[] []
+  unfold Fmir.step
+  rw [dispatch]
+  simp only [Cfg.runInstrsFrom_zero, StraightLine.execFrom]
+  rw [show 1 + p.entry = p.entry + 1 from Nat.add_comm 1 p.entry]
+  unfold Fmir.jump
+  rw [armAt p before.size before.size landing args [] [] #[] [] p.entry entry entryFound]
+  simp only [Option.bind_some]
+  have shiftParams : (shiftArm before.size 1 landing entry).params =
+      params.map (fun q => (before.size + q.1, q.2)) := by
+    show entry.params.map (fun q => (before.size + q.1, q.2)) = _
+    rw [entryParams]
+  rw [shiftParams]
+  rw [bindArgsPrefix before after caller params args room frameRoom]
+  by_cases ok : (args.map (fun id => before[id]?.getD (.i32 0))).map Value.ty = params.map Prod.snd ∧
+      (params.map Prod.fst).Nodup
+  · rw [ite_eq_left ok, ite_eq_left ok]
+    cases Smir.bindDsts caller (params.map Prod.fst)
+        (args.map (fun id => before[id]?.getD (.i32 0))) <;> rfl
+  · rw [ite_eq_right ok, ite_eq_right ok]
+
+
 end Revold.Theorems.InlineFunc
