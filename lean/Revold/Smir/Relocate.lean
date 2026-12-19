@@ -29,21 +29,4 @@ Without this check, a malformed operand could read into a neighboring frame. -/
 @[expose] public def fits (size : Nat) (body : Array Instr) : Bool :=
   body.all fun i => (slots i).all fun id => id < size
 
-/-- Relocate a terminator into a combined CFG: slots move by `base`, block
-addresses by `pc`, and a return becomes a jump to `landing`. Call terminators
-are outside this pass and map to a return. -/
-@[expose] public def term (base pc landing : Nat) : Terminator → Terminator
-  | .jmp dst args => .jmp (pc + dst) (args.map (base + ·))
-  | .brIf cond yes ya no na =>
-      .brIf (base + cond) (pc + yes) (ya.map (base + ·)) (pc + no) (na.map (base + ·))
-  | .switch sel targets fallback args =>
-      .switch (base + sel) (targets.map (pc + ·)) (pc + fallback) (args.map (base + ·))
-  | .call .. | .callIndirect .. => .ret []
-  | .ret vals => .jmp landing (vals.map (base + ·))
-
-/-- Relocate one block: parameters, body slots, and terminator targets. -/
-@[expose] public def block (base pc landing : Nat) (blk : Block) : Block :=
-  ⟨blk.params.map (fun p => (base + p.1, p.2)), blk.body.map (instr base),
-    term base pc landing blk.term⟩
-
 end Revold.Smir.Relocate
