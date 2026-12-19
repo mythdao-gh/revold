@@ -228,4 +228,19 @@ structure Good (p : Fmir.Program) : Prop where
     (Fmir.InlineFunc.transferVals a.transfer).all (· < p.nVals) = true
 
 
+/-- Caller code lives in the prefix of an embedded state, so running it leaves
+the appended callee frame untouched. -/
+public theorem runInstrsPrefix (st next : St) (past : Array Value) (ops : Array Instr)
+    (fits : Smir.Relocate.fits st.env.size ops = true)
+    (ran : runInstrsFrom st ops 0 = .ok next) :
+    runInstrsFrom ⟨st.env ++ past, st.mem⟩ ops 0 = .ok ⟨next.env ++ past, next.mem⟩ := by
+  have h := Relocate.runInstrs #[] past ops st (by simpa using fits)
+  have idmap : Smir.Relocate.instr (#[] : Array Value).size = id :=
+    funext Relocate.instr_zero
+  rw [idmap, Array.map_id] at h
+  simp only [Relocate.embed, Array.empty_append] at h
+  rw [h, ran]
+  simp only [Except.map, Relocate.embed, Array.empty_append]
+
+
 end Revold.Theorems.InlineFunc
