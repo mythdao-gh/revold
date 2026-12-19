@@ -124,4 +124,29 @@ public theorem stepShiftRet (before after : Array Value) (p : Fmir.Program)
   rw [ite_eq_left tyMatch, boundArgs]
   rfl
 
+/-- A spliced callee arm ending in `jump` takes the relocated edge, binding the
+destination block's parameters inside the frame. -/
+public theorem stepShiftJump (before after : Array Value) (p : Fmir.Program) (landing : Nat)
+    (dst target : BlockId) (callee next bound : St) (a b : Fmir.Arm)
+    (found : p.arms[dst]? = some a) (targetFound : p.arms[target]? = some b)
+    (fits : Smir.Relocate.fits callee.env.size a.ops = true)
+    (ran : runInstrsFrom callee a.ops 0 = .ok next)
+    (jargs : List ValId) (transferEq : a.transfer = .jump target jargs)
+    (room : jargs.all (· < next.env.size) = true)
+    (paramsRoom : (b.params.map Prod.fst).all (· < next.env.size) = true)
+    (boundArgs : Smir.bindArgs b.params jargs next = some bound) :
+    Fmir.step (emit p 0 before.size landing [] [] [] #[] []).arms (1 + dst)
+        (Relocate.embed before after callee) =
+      .next (1 + target) (Relocate.embed before after bound) := by
+  have body := bodyShift before after callee a fits
+  unfold Fmir.step
+  rw [show 1 + dst = dst + 1 from Nat.add_comm 1 dst]
+  rw [armAt p 0 before.size landing [] [] [] #[] [] dst a found]
+  obtain ⟨params, ops, tr⟩ := a
+  simp only at transferEq
+  subst transferEq
+  simp only [shiftArm, shiftTransfer, body, ran, Except.map]
+  exact jumpShift before after p landing target jargs next bound b targetFound room paramsRoom boundArgs
+
+
 end Revold.Theorems.InlineFunc
