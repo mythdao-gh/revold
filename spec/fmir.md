@@ -65,6 +65,14 @@ non-sequential continuations, continuation parameters, and non-leaf callees.
 caller frame: for `k` calls, `2*k + 1` FMIR ticks (the number of emitted arms)
 match `2*k + 2` SMIR depth-fuel units.
 
+`Fmir.InlineFunc` generalizes the splice to a callee with arbitrary
+call-free control flow. `Smir.Relocate.term` and `block` relocate terminators
+and whole blocks, and `Fmir.InlineFunc.emit` places the relocated callee arms
+between a dispatch arm and a landing arm; every callee return becomes a jump
+to the landing arm. `armAt`, `emit_entry`, and `emit_landing` prove that
+layout. The execution-preservation theorem is still open, so `InlineFunc.lower`
+is deliberately not presented as certified.
+
 ## Finite schedule
 
 `Fmir.Schedule` fixes the number of clock layers. Each row follows the
