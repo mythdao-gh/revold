@@ -315,4 +315,23 @@ public theorem enterStep (before after : Array Value) (p : Fmir.Program) (landin
   · rw [ite_eq_right ok, ite_eq_right ok]
 
 
+/-- Reading caller-prefix slots ignores the appended frame, including the
+default used for `ret` operands. -/
+public theorem readPrefixValues (before after : Array Value) (st : St) (ids : List ValId)
+    (checked : ids.all (· < before.size) = true) :
+    ids.map (fun id => (Relocate.embed before after st).env[id]?.getD (.i32 0)) =
+      ids.map (fun id => before[id]?.getD (.i32 0)) := by
+  induction ids with
+  | nil => rfl
+  | cons id rest ih =>
+    simp only [List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at checked
+    have outer : id < (before ++ st.env).size := by
+      rw [Array.size_append]
+      exact Nat.lt_of_lt_of_le checked.1 (Nat.le_add_right ..)
+    have head : (Relocate.embed before after st).env[id]? = before[id]? := by
+      simp only [Relocate.embed]
+      rw [Array.getElem?_append_left outer, Array.getElem?_append_left checked.1]
+    simp only [List.map_cons, head, ih checked.2]
+
+
 end Revold.Theorems.InlineFunc
