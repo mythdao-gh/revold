@@ -1077,16 +1077,17 @@ public theorem returnPort (before after : Array Value) (p : Fmir.Program)
     (vals : List Value) (mem : ByteArray) (bound : St)
     (boundArgs : Smir.bindDsts ⟨before, mem⟩ dsts vals = some bound)
     (fits : Smir.Relocate.fits bound.env.size cont = true)
-    (resultRoom : results.all (· < bound.env.size) = true) (n : Nat) :
+    (resultRoom : results.all (· < bound.env.size) = true) (past : Array Value) (n : Nat) :
     Fmir.run (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
-        (n + 1) (p.arms.size + 1) (⟨bound.env ++ after, mem⟩ : St) =
+        (n + 1) (p.arms.size + 1) (⟨(bound.env ++ past) ++ after, mem⟩ : St) =
       portBound cont results bound := by
   have sz : bound.env.size = before.size :=
     (bindDsts_size ⟨before, mem⟩ dsts vals bound boundArgs)
   have memEq : bound.mem = mem := bindDsts_mem ⟨before, mem⟩ dsts vals bound boundArgs
-  have h := landingRun p dsts types cont results bound after fits resultRoom n
+  have h := landingRun p dsts types cont results bound (past ++ after) fits resultRoom n
   rw [sz] at h
   rw [← memEq]
+  rw [Array.append_assoc]
   rw [h]
   rfl
 
