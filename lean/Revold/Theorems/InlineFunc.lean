@@ -1091,4 +1091,51 @@ public theorem returnPort (before after : Array Value) (p : Fmir.Program)
   rfl
 
 
+/-- Every callee `jump` step maps to a spliced step one block further, binding
+the target's parameters inside the private frame. Stated as an equation on the
+spliced step, matching on the same argument binding. -/
+public theorem spliceJump (before after : Array Value) (p : Fmir.Program)
+    (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
+    (good : Good p) (bid : BlockId) (callee next : St) (a : Fmir.Arm)
+    (found : p.arms[bid]? = some a)
+    (fits : Smir.Relocate.fits callee.env.size a.ops = true)
+    (ran : runInstrsFrom callee a.ops 0 = .ok next)
+    (size : callee.env.size = p.nVals)
+    (target : BlockId) (jargs : List ValId) (transferEq : a.transfer = .jump target jargs)
+    (b : Fmir.Arm) (targetFound : p.arms[target]? = some b) :
+    Fmir.step (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+        (1 + bid) (Relocate.embed before after callee) =
+      match Smir.bindArgs b.params jargs next with
+      | some bound => .next (1 + target) (Relocate.embed before after bound)
+      | none => .trap .unreachable := by
+  obtain ⟨params, ops, tr⟩ := a
+  simp only at transferEq
+  subst transferEq
+  have nextSize := Relocate.runInstrs_size ops callee next ran
+  have jroom : jargs.all (· < next.env.size) = true := by
+    have t := good.transferRoom bid ⟨params, ops, .jump target jargs⟩ found
+    simp only [Fmir.InlineFunc.transferVals] at t
+    rw [nextSize, size]
+    exact t
+  have paramsRoom : (b.params.map Prod.fst).all (· < next.env.size) = true := by
+    have t := (good.params target b targetFound).2
+    rw [nextSize, size]
+    exact t
+  unfold Fmir.step
+  rw [show 1 + bid = bid + 1 from Nat.add_comm 1 bid]
+  rw [armAt p before.size before.size (p.arms.size + 1) [] dsts types cont results bid
+    ⟨params, ops, .jump target jargs⟩ found]
+  dsimp only
+  simp only [shiftArm, shiftTransfer]
+  rw [bodyShift before after callee ⟨params, ops, .jump target jargs⟩ fits, ran]
+  dsimp only [Except.map]
+  cases hb : Smir.bindArgs b.params jargs next with
+  | none =>
+    exact jumpShiftGenNone before after p (p.arms.size + 1) before.size [] dsts types cont results
+      target jargs next b targetFound jroom paramsRoom hb
+  | some bound =>
+    exact jumpShiftGen before after p (p.arms.size + 1) before.size [] dsts types cont results
+      target jargs next bound b targetFound jroom paramsRoom hb
+
+
 end Revold.Theorems.InlineFunc
