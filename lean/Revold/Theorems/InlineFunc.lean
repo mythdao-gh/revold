@@ -1228,4 +1228,80 @@ public theorem branchCase (before after : Array Value) (p : Fmir.Program)
       rw [js]
 
 
+
+/-- A callee switch step, as an equation on the spliced step: the relocated
+targets are indexed by the same scrutinee value. -/
+public theorem selectCase (before after : Array Value) (p : Fmir.Program)
+    (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
+    (good : Good p) (dst : BlockId) (callee next : St) (a b : Fmir.Arm)
+    (found : p.arms[dst]? = some a)
+    (fits : Smir.Relocate.fits callee.env.size a.ops = true)
+    (ran : runInstrsFrom callee a.ops 0 = .ok next)
+    (size : callee.env.size = p.nVals)
+    (sel : ValId) (targets : Array BlockId) (fallback : BlockId) (sargs : List ValId)
+    (transferEq : a.transfer = .select sel targets fallback sargs)
+    (room : sel < next.env.size)
+    (c : UInt32) (read : next.env[sel]? = some (.i32 c))
+    (targetFound : p.arms[targets[c.toNat]?.getD fallback]? = some b) :
+    Fmir.step (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+        (1 + dst) (Relocate.embed before after callee) =
+      match Smir.bindArgs b.params sargs next with
+      | some bound => .next (1 + (targets[c.toNat]?.getD fallback))
+          (Relocate.embed before after bound)
+      | none => .trap .unreachable := by
+  obtain ⟨params, ops, tr⟩ := a
+  simp only at transferEq
+  subst transferEq
+  have nextSize := Relocate.runInstrs_size ops callee next ran
+  have allVals : (sel :: sargs).all (· < p.nVals) = true := by
+    have t := good.transferRoom dst ⟨params, ops, .select sel targets fallback sargs⟩ found
+    simpa [Fmir.InlineFunc.transferVals] using t
+  have valsRoom : (sel :: sargs).all (· < next.env.size) = true := by
+    rw [nextSize, size]; exact allVals
+  have sargsRoom : sargs.all (· < next.env.size) = true :=
+    List.all_eq_true.mpr fun id hi =>
+      List.all_eq_true.mp valsRoom id (by simp only [List.mem_cons]; exact Or.inr hi)
+  have paramsRoom : (b.params.map Prod.fst).all (· < next.env.size) = true := by
+    have t := (good.params _ b targetFound).2
+    rw [nextSize, size]; exact t
+  have armEq : (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms[1 + dst]? =
+      some ⟨params.map (fun q => (before.size + q.1, q.2)),
+        ops.map (Smir.Relocate.instr before.size),
+        .select (before.size + sel) (targets.map (1 + ·)) (1 + fallback)
+          (sargs.map (before.size + ·))⟩ := by
+    rw [show 1 + dst = dst + 1 from Nat.add_comm 1 dst]
+    rw [armAt p before.size before.size (p.arms.size + 1) [] dsts types cont results dst
+      ⟨params, ops, .select sel targets fallback sargs⟩ found]
+    exact congrArg (some ·) (shiftArmSelect before.size (p.arms.size + 1) params ops sel targets fallback sargs)
+  have bodyRun : runInstrsFrom (Relocate.embed before after callee)
+      (ops.map (Smir.Relocate.instr before.size)) 0 = .ok (Relocate.embed before after next) := by
+    have h := bodyShift before after callee ⟨params, ops, .select sel targets fallback sargs⟩ fits
+    simp only at h
+    rw [h, ran]
+    rfl
+  have selRead : (Relocate.embed before after next).env[before.size + sel]? = some (.i32 c) := by
+    rw [Relocate.readSlot before after next sel room, read]
+  have idx : (targets.map (fun x => 1 + x))[c.toNat]?.getD (1 + fallback) =
+      1 + (targets[c.toNat]?.getD fallback) := by
+    rw [Array.getElem?_map]
+    cases h : targets[c.toNat]? with
+    | none => simp
+    | some v => simp
+  unfold Fmir.step
+  rw [armEq]
+  dsimp only
+  rw [bodyRun]
+  dsimp only
+  rw [selRead]
+  simp only [idx]
+  cases hb : Smir.bindArgs b.params sargs next with
+  | none =>
+    have jn := jumpShiftGenNone before after p (p.arms.size + 1) before.size [] dsts types cont
+      results (targets[c.toNat]?.getD fallback) sargs next b targetFound sargsRoom paramsRoom hb
+    rw [jn]
+  | some bound =>
+    have js := jumpShiftGen before after p (p.arms.size + 1) before.size [] dsts types cont
+      results (targets[c.toNat]?.getD fallback) sargs next bound b targetFound sargsRoom paramsRoom hb
+    rw [js]
+
 end Revold.Theorems.InlineFunc
