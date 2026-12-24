@@ -1304,4 +1304,84 @@ public theorem selectCase (before after : Array Value) (p : Fmir.Program)
       results (targets[c.toNat]?.getD fallback) sargs next bound b targetFound sargsRoom paramsRoom hb
     rw [js]
 
+
+/-- A callee return diverts to the caller's landing arm, binding the caller's
+destinations from the callee's private result slots. When the result types do
+not match, both programs trap. -/
+public theorem returnCase (before after : Array Value) (p : Fmir.Program)
+    (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
+    (good : Good p) (dst : BlockId) (callee next : St) (a : Fmir.Arm)
+    (found : p.arms[dst]? = some a)
+    (fits : Smir.Relocate.fits callee.env.size a.ops = true)
+    (ran : runInstrsFrom callee a.ops 0 = .ok next)
+    (size : callee.env.size = p.nVals)
+    (vals : List ValId) (transferEq : a.transfer = .ret vals)
+    (room : dsts.all (· < before.size) = true)
+    (unique : dsts.Nodup) (arity : dsts.length = types.length) :
+    Fmir.step (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+        (1 + dst) (Relocate.embed before after callee) =
+      if (vals.map (fun id => next.env[id]?.getD (.i32 0))).map Value.ty = types then
+        match Smir.bindDsts ⟨before, next.mem⟩ dsts
+            (vals.map (fun id => next.env[id]?.getD (.i32 0))) with
+        | some bound => .next (p.arms.size + 1) (Relocate.embed bound.env after next)
+        | none => .trap .unreachable
+      else .trap .unreachable := by
+  obtain ⟨params, ops, tr⟩ := a
+  simp only at transferEq
+  subst transferEq
+  have nextSize := Relocate.runInstrs_size ops callee next ran
+  have reads : vals.all (· < next.env.size) = true := by
+    have t := good.transferRoom dst ⟨params, ops, .ret vals⟩ found
+    simp only [Fmir.InlineFunc.transferVals] at t
+    rw [nextSize, size]
+    exact t
+  exact stepShiftRetIte before after p dst callee next ⟨params, ops, .ret vals⟩ found fits ran
+    vals rfl dsts types cont results reads room unique arity
+
+
+/-- A callee body that traps makes the spliced step trap identically, for any
+spliced layout. -/
+public theorem trapCase (before after : Array Value) (p : Fmir.Program)
+    (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
+    (dst : BlockId) (callee : St) (a : Fmir.Arm)
+    (found : p.arms[dst]? = some a)
+    (fits : Smir.Relocate.fits callee.env.size a.ops = true) (t : Trap)
+    (ran : runInstrsFrom callee a.ops 0 = .error t) :
+    Fmir.step (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+        (1 + dst) (Relocate.embed before after callee) = .trap t := by
+  have body := bodyShift before after callee a fits
+  unfold Fmir.step
+  rw [show 1 + dst = dst + 1 from Nat.add_comm 1 dst]
+  rw [armAt p before.size before.size (p.arms.size + 1) [] dsts types cont results dst a found]
+  obtain ⟨params, ops, transfer⟩ := a
+  simp only [shiftArm, body, ran, Except.map]
+
+/-- The spliced program has two more arms than the callee: one dispatch arm in
+front, one landing arm at the back. -/
+public theorem emit_size (p : Fmir.Program) (cs base landing : Nat) (args : List ValId)
+    (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId) :
+    (emit p cs base landing args dsts types cont results).arms.size = p.arms.size + 2 := by
+  unfold emit
+  simp only [Array.size_append, Array.size_map, Array.size_singleton]
+  omega
+
+/-- A callee block index strictly past the CFG's end is not even an arm in the
+splice, so the spliced step traps as the callee does. The boundary case
+(`bid = p.arms.size`) is excluded by the target-range check: such an index
+aliases the landing arm rather than trapping, which is exactly the edge the
+`Site.check` target bound refuses. -/
+public theorem missingCase (before after : Array Value) (p : Fmir.Program)
+    (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
+    (bid : BlockId) (callee : St)
+    (missing : p.arms[bid]? = none) (past : p.arms.size < bid) :
+    Fmir.step (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+        (1 + bid) (Relocate.embed before after callee) = .trap .unreachable := by
+  have size : (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms.size
+      = p.arms.size + 2 := emit_size ..
+  have bound : (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms.size
+      ≤ 1 + bid := by rw [size]; omega
+  have calleeNone : p.arms[bid]? = none := missing
+  unfold Fmir.step
+  rw [Array.getElem?_eq_none bound]
+
 end Revold.Theorems.InlineFunc
