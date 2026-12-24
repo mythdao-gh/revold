@@ -10,7 +10,7 @@ set_option autoImplicit false
 namespace Revold.Theorems.InlineFunc
 
 open Smir
-open Fmir.InlineFunc (Site inspect lower shiftArm shiftTransfer emit transferTargets)
+open Fmir.InlineFunc (Site inspect lower shiftArm shiftTransfer emit transferTargets transferVals)
 
 /-- The spliced program keeps the callee's arms at `i + 1`. -/
 public theorem armAt (p : Fmir.Program) (callerSlots base landing : Nat) (args : List ValId)
@@ -2059,6 +2059,40 @@ public theorem inspect_full (funcs : Array Func) (fid : FuncId) (site : Fmir.Inl
         | callIndirect expected table selector fnArgs dsts cont contArgs =>
           simp only [ht] at hi; contradiction
         | ret vals => simp only [ht] at hi; contradiction
+
+
+/-- A checked site yields a `Good` callee and in-range transfer targets. -/
+public theorem good_of_check (site : Fmir.InlineFunc.Site) (checked : site.check = true) :
+    Good site.callee ∧
+      (∀ (i : Nat) (a : Fmir.Arm), site.callee.arms[i]? = some a →
+        (transferTargets a.transfer).all (· < site.callee.arms.size) = true) := by
+  unfold Fmir.InlineFunc.Site.check at checked
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at checked
+  obtain ⟨⟨⟨⟨argsRoom, arity⟩, entryOk⟩, dstRoom, unique⟩, arms⟩ := checked
+  have hall : ∀ (i : Nat) (a : Fmir.Arm), site.callee.arms[i]? = some a →
+      (a.params.map Prod.fst).Nodup ∧
+      (a.params.map Prod.fst).all (· < site.callee.nVals) ∧
+      (transferVals a.transfer).all (· < site.callee.nVals) ∧
+      (transferTargets a.transfer).all (· < site.callee.arms.size) ∧
+      Smir.Relocate.fits site.callee.nVals a.ops := by
+    intro i a found
+    have bound : i < site.callee.arms.size := (Array.getElem?_eq_some_iff.mp found).1
+    have h := (Array.all_iff_forall.mp arms) i bound ⟨Nat.zero_le _, bound⟩
+    rw [Array.getElem?_eq_getElem bound] at found
+    injection found with h
+    subst h
+    simp only [Bool.and_eq_true, decide_eq_true_eq, and_assoc] at h
+    exact h
+  constructor
+  · constructor
+    · intro i a found
+      exact (hall i a found).2.2.2.2
+    · intro i a found
+      exact ⟨(hall i a found).1, (hall i a found).2.1⟩
+    · intro i a found
+      exact (hall i a found).2.2.1
+  · intro i a found
+    exact (hall i a found).2.2.2.1
 
 
 end Revold.Theorems.InlineFunc
