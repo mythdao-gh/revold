@@ -10,7 +10,7 @@ set_option autoImplicit false
 namespace Revold.Theorems.InlineFunc
 
 open Smir
-open Fmir.InlineFunc (Site inspect lower shiftArm shiftTransfer emit)
+open Fmir.InlineFunc (Site inspect lower shiftArm shiftTransfer emit transferTargets)
 
 /-- The spliced program keeps the callee's arms at `i + 1`. -/
 public theorem armAt (p : Fmir.Program) (callerSlots base landing : Nat) (args : List ValId)
@@ -1384,5 +1384,533 @@ public theorem missingCase (before after : Array Value) (p : Fmir.Program)
   have calleeNone : p.arms[bid]? = none := missing
   unfold Fmir.step
   rw [Array.getElem?_eq_none bound]
+
+/-- The spliced arm at `1 + bid` runs the relocated body and then dispatches
+its relocated transfer. This is the common reduction for every step case. -/
+public theorem spliced_step_arm (before after : Array Value) (p : Fmir.Program)
+    (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
+    (bid : BlockId) (callee next : St) (a : Fmir.Arm)
+    (found : p.arms[bid]? = some a)
+    (fits : Smir.Relocate.fits callee.env.size a.ops = true)
+    (ran : runInstrsFrom callee a.ops 0 = .ok next) :
+    Fmir.step (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+        (1 + bid) (Relocate.embed before after callee) =
+      match (shiftTransfer before.size 1 (p.arms.size + 1) a.transfer) with
+      | .jump dst args => Fmir.jump (emit p before.size before.size (p.arms.size + 1) [] dsts
+          types cont results).arms dst args (Relocate.embed before after next)
+      | .branch cond yes ya no na =>
+        match (Relocate.embed before after next).env[cond]? with
+        | some (.i32 c) =>
+          if (c != 0) = true then
+            Fmir.jump (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+              yes ya (Relocate.embed before after next)
+          else
+            Fmir.jump (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+              no na (Relocate.embed before after next)
+        | _ => .trap .unreachable
+      | .select sel targets fallback args =>
+        match (Relocate.embed before after next).env[sel]? with
+        | some (.i32 c) =>
+          Fmir.jump (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+            (targets[c.toNat]?.getD fallback) args (Relocate.embed before after next)
+        | _ => .trap .unreachable
+      | .selectChecked sel targets args =>
+        match (Relocate.embed before after next).env[sel]? with
+        | some (.i32 c) =>
+          match targets[c.toNat]?.getD (.error .undefinedElem) with
+          | .ok dst =>
+            Fmir.jump (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+              dst args (Relocate.embed before after next)
+          | .error reason => .trap reason
+        | _ => .trap .unreachable
+      | .ret values => .ret (values.map (fun id =>
+          (Relocate.embed before after next).env[id]?.getD (.i32 0))) next.mem := by
+  unfold Fmir.step
+  rw [show 1 + bid = bid + 1 from Nat.add_comm 1 bid]
+  rw [armAt p before.size before.size (p.arms.size + 1) [] dsts types cont results bid a found]
+  dsimp only
+  simp only [shiftArm]
+  rw [bodyShift before after callee a fits, ran]
+  dsimp only [Except.map]
+  rfl
+
+
+/-- A spliced branch with an unreadable or non-`i32` condition traps. -/
+public theorem branch_bad_read (before after : Array Value) (p : Fmir.Program)
+    (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
+    (bid : BlockId) (callee next : St) (a : Fmir.Arm)
+    (found : p.arms[bid]? = some a)
+    (fits : Smir.Relocate.fits callee.env.size a.ops = true)
+    (ran : runInstrsFrom callee a.ops 0 = .ok next)
+    (cond : ValId) (yes no : BlockId) (ya na : List ValId)
+    (transferEq : a.transfer = .branch cond yes ya no na)
+    (room : cond < next.env.size)
+    (bad : ∀ c : UInt32, next.env[cond]? ≠ some (.i32 c)) :
+    Fmir.step (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+        (1 + bid) (Relocate.embed before after callee) = .trap .unreachable := by
+  have h := spliced_step_arm before after p dsts types cont results bid callee next a found fits ran
+  rw [h, transferEq]
+  simp only [shiftTransfer, Relocate.readSlot before after next cond room]
+
+
+/-- A spliced select with an unreadable or non-`i32` scrutinee traps. -/
+public theorem select_bad_read (before after : Array Value) (p : Fmir.Program)
+    (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
+    (bid : BlockId) (callee next : St) (a : Fmir.Arm)
+    (found : p.arms[bid]? = some a)
+    (fits : Smir.Relocate.fits callee.env.size a.ops = true)
+    (ran : runInstrsFrom callee a.ops 0 = .ok next)
+    (sel : ValId) (targets : Array BlockId) (fallback : BlockId) (sargs : List ValId)
+    (transferEq : a.transfer = .select sel targets fallback sargs)
+    (room : sel < next.env.size)
+    (bad : ∀ c : UInt32, next.env[sel]? ≠ some (.i32 c)) :
+    Fmir.step (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+        (1 + bid) (Relocate.embed before after callee) = .trap .unreachable := by
+  have h := spliced_step_arm before after p dsts types cont results bid callee next a found fits ran
+  rw [h, transferEq]
+  simp only [shiftTransfer, Relocate.readSlot before after next sel room]
+
+
+
+/-- The caller-side result of a callee return, including the result-type check
+both the source call and the spliced landing arm perform. -/
+@[expose] public def portRet (before : Array Value) (dsts : List ValId) (types : List Ty)
+    (cont : Array Instr) (results : List ValId) (vals : List Value) (mem : ByteArray) : Smir.Res :=
+  if vals.map Value.ty = types then
+    match Smir.bindDsts ⟨before, mem⟩ dsts vals with
+    | some bound => portBound cont results bound
+    | none => .trap .unreachable
+  else .trap .unreachable
+
+/-- A `Good` callee whose edges stay inside its own CFG splices into the caller.
+A callee timeout or trap is reproduced at the same tick count; a callee return
+becomes the caller's continuation result one tick later, for the landing arm. -/
+public theorem splicedAgrees (before after : Array Value) (p : Fmir.Program)
+    (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
+    (good : Good p) (callee : St) (size : callee.env.size = p.nVals)
+    (dstRoom : dsts.all (· < before.size) = true)
+    (unique : dsts.Nodup) (arity : dsts.length = types.length)
+    (contFits : Smir.Relocate.fits before.size cont = true)
+    (resultRoom : results.all (· < before.size) = true)
+    (targetsIn : ∀ (i : Nat) (a : Fmir.Arm), p.arms[i]? = some a →
+      (transferTargets a.transfer).all (· < p.arms.size) = true)
+    (noChecked : ∀ (i : Nat) (a : Fmir.Arm), p.arms[i]? = some a →
+      ∀ sel tgts sargs, a.transfer ≠ .selectChecked sel tgts sargs)
+    (k : Nat) (bid : BlockId) (hbound : bid < p.arms.size) (hsize : callee.env.size = before.size) :
+    (match Fmir.run p.arms k bid callee with
+     | .timeout =>
+       Fmir.run (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+           k (1 + bid) (Relocate.embed before after callee) = .timeout
+     | .trap t =>
+       Fmir.run (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+           k (1 + bid) (Relocate.embed before after callee) = .trap t
+     | .ret vals mem =>
+       Fmir.run (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+           (k + 1) (1 + bid) (Relocate.embed before after callee) =
+         portRet before dsts types cont results vals mem
+     | .ok _ => True) := by
+  induction k generalizing bid callee with
+  | zero => simp only [Fmir.run]
+  | succ k ih =>
+    have found : p.arms[bid]? = some p.arms[bid] := Array.getElem?_eq_getElem hbound
+    have fits : Smir.Relocate.fits callee.env.size p.arms[bid].ops = true := by
+      rw [size]
+      exact good.ops bid p.arms[bid] found
+    cases body : runInstrsFrom callee p.arms[bid].ops 0 with
+    | error t =>
+      have calleeTrap : Fmir.run p.arms (k + 1) bid callee = .trap t := by
+        unfold Fmir.run Fmir.step
+        simp only [found, body]
+      rw [calleeTrap]
+      simp only
+      have sp := trapCase before after p dsts types cont results bid callee p.arms[bid] found
+        fits t body
+      unfold Fmir.run
+      rw [sp]
+    | ok next =>
+      cases tr : p.arms[bid].transfer with
+      | jump target jargs =>
+        have tb : target < p.arms.size := by
+          have tin := targetsIn bid p.arms[bid] found
+          rw [tr] at tin
+          simp only [transferTargets, List.all_cons, Bool.and_eq_true] at tin
+          exact decide_eq_true_eq.mp tin.1
+        have tfound : p.arms[target]? = some p.arms[target] := Array.getElem?_eq_getElem tb
+        have sp := spliceJump before after p dsts types cont results good bid callee next
+          p.arms[bid] found fits body size target jargs tr p.arms[target] tfound
+        have calleeRun : Fmir.run p.arms (k + 1) bid callee =
+            match Smir.bindArgs p.arms[target].params jargs next with
+            | some bound => Fmir.run p.arms k target bound
+            | none => .trap .unreachable := by
+          unfold Fmir.run Fmir.step
+          simp only [found, body, tr]
+          unfold Fmir.jump
+          rw [tfound]
+          cases hb : Smir.bindArgs p.arms[target].params jargs next with
+          | none => simp only [Option.bind_some, hb]
+          | some bound =>
+            simp only [Option.bind_some, hb]
+            cases k <;> rfl
+        cases hb : Smir.bindArgs p.arms[target].params jargs next with
+        | none =>
+          simp only [calleeRun, hb]
+          unfold Fmir.run
+          simp only [sp, hb]
+        | some bound =>
+          simp only [calleeRun, hb]
+          have ns := bindArgs_size p.arms[target].params jargs next bound hb
+          have nextSize := Relocate.runInstrs_size p.arms[bid].ops callee next body
+          have boundSize : bound.env.size = p.nVals := by rw [ns, nextSize, size]
+          have boundFrame : bound.env.size = before.size := by rw [ns, nextSize, hsize]
+          have ihb := ih bound boundSize target tb boundFrame
+          simp only [Fmir.run, sp, hb]
+          exact ihb
+      | branch cond yes ya no na =>
+        have nextSize := Relocate.runInstrs_size p.arms[bid].ops callee next body
+        have condRoom : cond < next.env.size := by
+          have tin := good.transferRoom bid p.arms[bid] found
+          rw [tr] at tin
+          simp only [Fmir.InlineFunc.transferVals] at tin
+          have h := List.all_eq_true.mp tin cond (by simp)
+          have hb : cond < p.nVals := decide_eq_true_eq.mp h
+          rw [nextSize, size]
+          exact hb
+        have bothBound : yes < p.arms.size ∧ no < p.arms.size := by
+          have tin := targetsIn bid p.arms[bid] found
+          rw [tr] at tin
+          simp only [transferTargets, List.all_cons, Bool.and_eq_true] at tin
+          exact ⟨decide_eq_true_eq.mp tin.1, decide_eq_true_eq.mp tin.2.1⟩
+        cases read : next.env[cond]? with
+        | none =>
+          have calleeRun : Fmir.run p.arms (k + 1) bid callee = .trap .unreachable := by
+            unfold Fmir.run Fmir.step
+            simp only [found, body, tr, read]
+          rw [calleeRun]
+          simp only
+          have sp := branch_bad_read before after p dsts types cont results bid callee next
+            p.arms[bid] found fits body cond yes no ya na tr condRoom (by
+              intro c h
+              rw [h] at read
+              cases read)
+          unfold Fmir.run
+          rw [sp]
+        | some v =>
+          cases v with
+          | i32 c =>
+            have whichBound : (if (c != 0) = true then yes else no) < p.arms.size := by
+              by_cases h : (c != 0) = true
+              · simp only [h, ite_true]; exact bothBound.1
+              · have z : (c != 0) = false := Bool.eq_false_iff.mpr h
+                simp only [z, Bool.false_eq_true, ite_false]; exact bothBound.2
+            obtain ⟨b, tfound⟩ : ∃ b, p.arms[if (c != 0) = true then yes else no]? = some b := by
+              exact ⟨_, Array.getElem?_eq_getElem whichBound⟩
+            have sp := branchCase before after p dsts types cont results good bid callee next
+              p.arms[bid] b found fits body size cond yes no ya na tr condRoom c read tfound
+            have calleeRun : Fmir.run p.arms (k + 1) bid callee =
+                match Smir.bindArgs b.params (if (c != 0) = true then ya else na) next with
+                | some bound => Fmir.run p.arms k (if (c != 0) = true then yes else no) bound
+                | none => .trap .unreachable := by
+              unfold Fmir.run Fmir.step
+              simp only [found, body, tr, read]
+              by_cases hc : (c != 0) = true
+              · have tf : p.arms[yes]? = some b := by simpa only [hc, ite_true] using tfound
+                simp only [hc, ite_true, Fmir.jump, tf]
+                cases hb : Smir.bindArgs b.params ya next with
+                | none => simp only [Option.bind_some, hb]
+                | some bound =>
+                  simp only [Option.bind_some, hb]
+                  cases k <;> rfl
+              · have z : (c != 0) = false := Bool.eq_false_iff.mpr hc
+                have tf : p.arms[no]? = some b := by
+                  simpa only [z, Bool.false_eq_true, ite_false] using tfound
+                simp only [z, Bool.false_eq_true, ite_false, Fmir.jump, tf]
+                cases hb : Smir.bindArgs b.params na next with
+                | none => simp only [Option.bind_some, hb]
+                | some bound =>
+                  simp only [Option.bind_some, hb]
+                  cases k <;> rfl
+            cases hb : Smir.bindArgs b.params (if (c != 0) = true then ya else na) next with
+            | none =>
+              simp only [calleeRun, hb]
+              unfold Fmir.run
+              simp only [sp, hb]
+            | some bound =>
+              simp only [calleeRun, hb]
+              have ns := bindArgs_size _ _ next bound hb
+              have boundSize : bound.env.size = p.nVals := by rw [ns, nextSize, size]
+              have boundFrame : bound.env.size = before.size := by rw [ns, nextSize, hsize]
+              have ihb := ih bound boundSize _ whichBound boundFrame
+              simp only [Fmir.run, sp, hb]
+              exact ihb
+          | _ =>
+            have calleeRun : Fmir.run p.arms (k + 1) bid callee = .trap .unreachable := by
+              unfold Fmir.run Fmir.step
+              simp only [found, body, tr, read]
+            rw [calleeRun]
+            simp only
+            have sp := branch_bad_read before after p dsts types cont results bid callee next
+              p.arms[bid] found fits body cond yes no ya na tr condRoom (by
+                intro c h
+                rw [h] at read
+                cases read)
+            unfold Fmir.run
+            rw [sp]
+      | select sel targets fallback sargs =>
+        have nextSize := Relocate.runInstrs_size p.arms[bid].ops callee next body
+        have selRoom : sel < next.env.size := by
+          have tin := good.transferRoom bid p.arms[bid] found
+          rw [tr] at tin
+          simp only [Fmir.InlineFunc.transferVals] at tin
+          have h := List.all_eq_true.mp tin sel (by simp)
+          have hb : sel < p.nVals := decide_eq_true_eq.mp h
+          rw [nextSize, size]
+          exact hb
+        cases read : next.env[sel]? with
+        | none =>
+          have calleeRun : Fmir.run p.arms (k + 1) bid callee = .trap .unreachable := by
+            unfold Fmir.run Fmir.step
+            simp only [found, body, tr, read]
+          rw [calleeRun]
+          simp only
+          have sp := select_bad_read before after p dsts types cont results bid callee next
+            p.arms[bid] found fits body sel targets fallback sargs tr selRoom (by
+              intro c h
+              rw [h] at read
+              cases read)
+          unfold Fmir.run
+          rw [sp]
+        | some v =>
+          cases v with
+          | i32 c =>
+            have whichBound : (targets[c.toNat]?.getD fallback) < p.arms.size := by
+              have tin := targetsIn bid p.arms[bid] found
+              rw [tr] at tin
+              simp only [transferTargets] at tin
+              have hall : (targets.toList ++ [fallback]).all (· < p.arms.size) = true := by
+                simpa using tin
+              have allb : ∀ x ∈ targets.toList ++ [fallback], x < p.arms.size := by
+                intro x hx
+                exact decide_eq_true_eq.mp (List.all_eq_true.mp hall x hx)
+              cases h : targets[c.toNat]? with
+              | none =>
+                simp only [Option.getD_none]
+                exact allb fallback (by simp)
+              | some t =>
+                simp only [Option.getD_some]
+                exact allb t (by
+                  simp only [List.mem_append]
+                  exact Or.inl (by
+                    exact List.mem_of_getElem (Array.getElem?_eq_some_iff.mp h).2))
+            obtain ⟨b, tfound⟩ : ∃ b, p.arms[targets[c.toNat]?.getD fallback]? = some b := by
+              exact ⟨_, Array.getElem?_eq_getElem whichBound⟩
+            have sp := selectCase before after p dsts types cont results good bid callee next
+              p.arms[bid] b found fits body size sel targets fallback sargs tr selRoom c read tfound
+            have calleeRun : Fmir.run p.arms (k + 1) bid callee =
+                match Smir.bindArgs b.params sargs next with
+                | some bound => Fmir.run p.arms k (targets[c.toNat]?.getD fallback) bound
+                | none => .trap .unreachable := by
+              unfold Fmir.run Fmir.step
+              simp only [found, body, tr, read]
+              unfold Fmir.jump
+              simp only [tfound]
+              cases hb : Smir.bindArgs b.params sargs next with
+              | none => simp only [Option.bind_some, hb]
+              | some bound =>
+                simp only [Option.bind_some, hb]
+                cases k <;> rfl
+            cases hb : Smir.bindArgs b.params sargs next with
+            | none =>
+              simp only [calleeRun, hb]
+              unfold Fmir.run
+              simp only [sp, hb]
+            | some bound =>
+              simp only [calleeRun, hb]
+              have ns := bindArgs_size _ _ next bound hb
+              have boundSize : bound.env.size = p.nVals := by rw [ns, nextSize, size]
+              have boundFrame : bound.env.size = before.size := by rw [ns, nextSize, hsize]
+              have ihb := ih bound boundSize _ whichBound boundFrame
+              simp only [Fmir.run, sp, hb]
+              exact ihb
+          | _ =>
+            have calleeRun : Fmir.run p.arms (k + 1) bid callee = .trap .unreachable := by
+              unfold Fmir.run Fmir.step
+              simp only [found, body, tr, read]
+            rw [calleeRun]
+            simp only
+            have sp := select_bad_read before after p dsts types cont results bid callee next
+              p.arms[bid] found fits body sel targets fallback sargs tr selRoom (by
+                intro c h
+                rw [h] at read
+                cases read)
+            unfold Fmir.run
+            rw [sp]
+      | selectChecked sel targets sargs =>
+        exact False.elim (noChecked bid p.arms[bid] found sel targets sargs tr)
+      | ret vals =>
+        have calleeRun : Fmir.run p.arms (k + 1) bid callee =
+            .ret (vals.map (fun id => next.env[id]?.getD (.i32 0))) next.mem := by
+          unfold Fmir.run Fmir.step
+          simp only [found, body, tr]
+        rw [calleeRun]
+        simp only
+        have sp := returnCase before after p dsts types cont results good bid callee next
+          p.arms[bid] found fits body size vals tr dstRoom unique arity
+        have nextSize := Relocate.runInstrs_size p.arms[bid].ops callee next body
+        by_cases typed : (vals.map (fun id => next.env[id]?.getD (.i32 0))).map Value.ty = types
+        · unfold Fmir.run
+          simp only [sp, typed, ite_true]
+          cases hb : Smir.bindDsts ⟨before, next.mem⟩ dsts
+              (vals.map (fun id => next.env[id]?.getD (.i32 0))) with
+          | none =>
+            simp only [portRet, typed, hb]
+            cases k <;> rfl
+          | some bound =>
+            simp only [portRet, typed, hb]
+            have bsize := bindDsts_size ⟨before, next.mem⟩ dsts
+              (vals.map (fun id => next.env[id]?.getD (.i32 0))) bound hb
+            have bmem := bindDsts_mem ⟨before, next.mem⟩ dsts
+              (vals.map (fun id => next.env[id]?.getD (.i32 0))) bound hb
+            have port := returnPort before after p dsts types cont results
+              (vals.map (fun id => next.env[id]?.getD (.i32 0))) next.mem bound hb
+              (by rw [bsize]; exact contFits)
+              (by rw [bsize]; exact resultRoom) next.env k
+            exact port
+        · unfold Fmir.run
+          simp only [sp, typed, portRet]
+          cases k <;> rfl
+
+
+/-- A jump that produces a successor has an in-range target, proved by
+exposing the jump's intermediate lookup. -/
+public theorem jump_next_bound (arms : Array Fmir.Arm) (dst : BlockId)
+    (args : List ValId) (st : St) (pc : BlockId) (next : St)
+    (h : Fmir.jump arms dst args st = .next pc next) : dst < arms.size := by
+  unfold Fmir.jump at h
+  cases hf : (arms[dst]?.bind fun arm => Smir.bindArgs arm.params args st) with
+  | none => rw [hf] at h; cases h
+  | some next =>
+    rw [hf] at h
+    cases ha : arms[dst]? with
+    | none => rw [ha] at hf; cases hf
+    | some arm =>
+      rw [ha] at hf
+      simp only [Option.bind_some] at hf
+      exact (Array.getElem?_eq_some_iff.mp ha).1
+
+/-- A step that produces a successor has an in-range target. -/
+public theorem step_next_bound (arms : Array Fmir.Arm) (pc : BlockId)
+    (st : St) (dst : BlockId) (next : St)
+    (h : Fmir.step arms pc st = .next dst next) : dst < arms.size := by
+  unfold Fmir.step at h
+  cases hf : arms[pc]? with
+  | none => rw [hf] at h; cases h
+  | some arm =>
+    simp only [hf] at h
+    cases body : runInstrsFrom st arm.ops 0 with
+    | error t => simp only [body] at h; cases h
+    | ok next =>
+      simp only [body] at h
+      cases tr : arm.transfer with
+      | jump target jargs =>
+        simp only [tr] at h
+        have hb := jump_next_bound arms target jargs next dst _ h
+        simp only [Fmir.jump] at h
+        cases ha : arms[target]? with
+        | none => simp only [ha, Option.bind_none] at h; cases h
+        | some arm =>
+          simp only [ha, Option.bind_some] at h
+          cases hb2 : Smir.bindArgs arm.params jargs next with
+          | none => rw [hb2] at h; cases h
+          | some bound =>
+            rw [hb2] at h
+            cases h
+            exact hb
+      | branch cond yes ya no na =>
+        simp only [tr] at h
+        cases read : next.env[cond]? with
+        | none => simp only [read] at h; cases h
+        | some v =>
+          simp only [read] at h
+          cases v with
+          | i32 c =>
+            by_cases hc : (c != 0) = true
+            · simp only [hc, ite_true] at h
+              have hb := jump_next_bound arms yes ya next dst _ h
+              simp only [Fmir.jump] at h
+              cases ha : arms[yes]? with
+              | none => simp only [ha, Option.bind_none] at h; cases h
+              | some arm =>
+                simp only [ha, Option.bind_some] at h
+                cases hb2 : Smir.bindArgs arm.params ya next with
+                | none => rw [hb2] at h; cases h
+                | some bound =>
+                  rw [hb2] at h
+                  cases h
+                  exact hb
+            · have z : (c != 0) = false := Bool.eq_false_iff.mpr hc
+              simp only [z, Bool.false_eq_true, ite_false] at h
+              have hb := jump_next_bound arms no na next dst _ h
+              simp only [Fmir.jump] at h
+              cases ha : arms[no]? with
+              | none => simp only [ha, Option.bind_none] at h; cases h
+              | some arm =>
+                simp only [ha, Option.bind_some] at h
+                cases hb2 : Smir.bindArgs arm.params na next with
+                | none => rw [hb2] at h; cases h
+                | some bound =>
+                  rw [hb2] at h
+                  cases h
+                  exact hb
+          | _ => cases h
+      | select sel targets fallback sargs =>
+        simp only [tr] at h
+        cases read : next.env[sel]? with
+        | none => simp only [read] at h; cases h
+        | some v =>
+          simp only [read] at h
+          cases v with
+          | i32 c =>
+            have hb := jump_next_bound arms (targets[c.toNat]?.getD fallback) sargs next dst _ h
+            simp only [Fmir.jump] at h
+            cases ha : arms[targets[c.toNat]?.getD fallback]? with
+            | none => simp only [ha, Option.bind_none] at h; cases h
+            | some arm =>
+              simp only [ha, Option.bind_some] at h
+              cases hb2 : Smir.bindArgs arm.params sargs next with
+              | none => rw [hb2] at h; cases h
+              | some bound =>
+                rw [hb2] at h
+                cases h
+                exact hb
+          | _ => cases h
+      | selectChecked sel targets sargs =>
+        simp only [tr] at h
+        cases read : next.env[sel]? with
+        | none => simp only [read] at h; cases h
+        | some v =>
+          simp only [read] at h
+          cases v with
+          | i32 c =>
+            cases ht : targets[c.toNat]?.getD (.error .undefinedElem) with
+            | error t => simp only [ht] at h; cases h
+            | ok target =>
+              simp only [ht] at h
+              have hb := jump_next_bound arms target sargs next dst _ h
+              simp only [Fmir.jump] at h
+              cases ha : arms[target]? with
+              | none => simp only [ha, Option.bind_none] at h; cases h
+              | some arm =>
+                simp only [ha, Option.bind_some] at h
+                cases hb2 : Smir.bindArgs arm.params sargs next with
+                | none => rw [hb2] at h; cases h
+                | some bound =>
+                  rw [hb2] at h
+                  cases h
+                  exact hb
+          | _ => cases h
+      | ret vals =>
+        simp only [tr] at h
+        cases h
+
 
 end Revold.Theorems.InlineFunc
