@@ -123,17 +123,29 @@ parameter list must be duplicate-free before binding is proven. -/
   emit s.callee s.callerSlots s.callerSlots (1 + s.callee.arms.size) s.args
     s.dsts s.resultTypes s.continuationOps s.results
 
-/-- Recognize the source shape from the actual SMIR module. The callee must be
-call-free, which `FromSmir.lower` certifies. -/
+/-- Recognize the source shape from the actual SMIR module. The caller must be
+entry 0 with exactly two blocks: a call block and a return continuation. The
+callee must be call-free, which `FromSmir.lower` certifies. Array lookups keep
+this recognizer non-dependent, so its inversion is straightforward. -/
 @[expose] public def inspect (funcs : Array Func) (fid : FuncId) : Option Site := do
   let caller ← funcs[fid]?
-  let 0 := caller.entry | none
-  let [⟨[], #[], .call target args dsts 1 []⟩, ⟨[], continuationOps, .ret results⟩] :=
-    caller.blocks.toList | none
-  let calleeFunc ← funcs[target]?
-  let callee ← FromSmir.lower calleeFunc
-  return ⟨caller.nVals, callee, args, calleeFunc.signature.params, dsts,
-    calleeFunc.signature.results, continuationOps, results⟩
+  if caller.entry ≠ 0 then none
+  else if caller.blocks.size ≠ 2 then none
+  else
+    let entry ← caller.blocks[0]?
+    let cont ← caller.blocks[1]?
+    if entry.params ≠ [] ∨ entry.body ≠ #[] ∨ cont.params ≠ [] then none
+    else
+      match entry.term with
+      | .call target args dsts 1 [] =>
+        match cont.term with
+        | .ret results =>
+          let calleeFunc ← funcs[target]?
+          let callee ← FromSmir.lower calleeFunc
+          return ⟨caller.nVals, callee, args, calleeFunc.signature.params, dsts,
+            calleeFunc.signature.results, cont.body, results⟩
+        | _ => none
+      | _ => none
 
 @[expose] public def lower (funcs : Array Func) (fid : FuncId) : Option Program := do
   let site ← inspect funcs fid

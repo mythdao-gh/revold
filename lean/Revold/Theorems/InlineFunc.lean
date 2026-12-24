@@ -1913,4 +1913,62 @@ public theorem step_next_bound (arms : Array Fmir.Arm) (pc : BlockId)
         cases h
 
 
+/-- An `Option` bind that produces `some` has a source and a result. -/
+public theorem bind_some_eq {α β : Type} (o : Option α) (f : α → Option β) (b : β)
+    (h : (o >>= f) = some b) : ∃ a, o = some a ∧ f a = some b := by
+  cases o with
+  | none => contradiction
+  | some a => exact ⟨a, rfl, h⟩
+
+/-- A successful inspection identifies the caller and the lowered callee. -/
+public theorem inspect_inv (funcs : Array Func) (fid : FuncId) (site : Fmir.InlineFunc.Site)
+    (hi : Fmir.InlineFunc.inspect funcs fid = some site) :
+    ∃ (caller : Smir.Func) (calleeFunc : Smir.Func) (callee : Fmir.Program),
+      funcs[fid]? = some caller ∧
+      Fmir.FromSmir.lower calleeFunc = some callee ∧
+      site.callee = callee ∧
+      caller.entry = 0 := by
+  unfold Fmir.InlineFunc.inspect at hi
+  obtain ⟨caller, callerEq, hi⟩ := bind_some_eq _ _ _ hi
+  split at hi
+  · contradiction
+  · next hentryNe =>
+    split at hi
+    · contradiction
+    · obtain ⟨entry, entryEq, hi⟩ := bind_some_eq _ _ _ hi
+      obtain ⟨cont, contEq, hi⟩ := bind_some_eq _ _ _ hi
+      split at hi
+      · contradiction
+      · cases ht : entry.term with
+        | call target args dsts contId contArgs =>
+          simp only [ht] at hi
+          split at hi
+          · next hcontId hcontArgs =>
+            cases hr : cont.term with
+            | ret results =>
+              simp only [hr] at hi
+              obtain ⟨calleeFunc, calleeFuncEq, hi⟩ := bind_some_eq _ _ _ hi
+              obtain ⟨callee, calleeEq, hi⟩ := bind_some_eq _ _ _ hi
+              have hsite := (Option.some.inj hi).symm
+              subst hsite
+              have hentry : caller.entry = 0 := by
+                cases h : caller.entry with
+                | zero => rfl
+                | succ n => exact False.elim (hentryNe (by simp [h] : caller.entry ≠ 0))
+              exact ⟨caller, calleeFunc, callee, callerEq, calleeEq, rfl, hentry⟩
+            | jmp dst args => simp only [hr] at hi; contradiction
+            | brIf cond bid args elseBid elseArgs => simp only [hr] at hi; contradiction
+            | switch scrut targets default args => simp only [hr] at hi; contradiction
+            | call f fnArgs dsts cont contArgs => simp only [hr] at hi; contradiction
+            | callIndirect expected table selector fnArgs dsts cont contArgs =>
+              simp only [hr] at hi; contradiction
+          · contradiction
+        | jmp dst args => simp only [ht] at hi; contradiction
+        | brIf cond bid args elseBid elseArgs => simp only [ht] at hi; contradiction
+        | switch scrut targets default args => simp only [ht] at hi; contradiction
+        | callIndirect expected table selector fnArgs dsts cont contArgs =>
+          simp only [ht] at hi; contradiction
+        | ret vals => simp only [ht] at hi; contradiction
+
+
 end Revold.Theorems.InlineFunc
