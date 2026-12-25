@@ -560,24 +560,32 @@ public theorem bindArgs_append (st : St) (after : Array Value)
   | .ret vals => vals
   | .call .. | .callIndirect .. => []
 
+/-- A terminator that neither calls nor dispatches indirectly. -/
+@[expose] public def termCallFree : Terminator → Bool
+  | .call .. | .callIndirect .. => false
+  | _ => true
+
 /-- Every slot named anywhere in a call-free function's blocks lies below `n`. -/
 @[expose] public def SlotsBelow (blocks : Array Block) (n : Nat) : Bool :=
   blocks.all fun blk =>
     Smir.Relocate.fits n blk.body &&
     (blk.params.map Prod.fst).all (· < n) &&
-    (termSlots blk.term).all (· < n)
+    (termSlots blk.term).all (· < n) &&
+    termCallFree blk.term
 
 public theorem slotsBelow_of_mem (blocks : Array Block) (n : Nat)
     (below : SlotsBelow blocks n = true) (bid : BlockId) (b : Block)
     (found : blocks[bid]? = some b) :
     Smir.Relocate.fits n b.body = true ∧
     (b.params.map Prod.fst).all (· < n) = true ∧
-    (termSlots b.term).all (· < n) = true := by
+    (termSlots b.term).all (· < n) = true ∧
+    termCallFree b.term = true := by
   obtain ⟨hb, hv⟩ := Array.getElem?_eq_some_iff.mp found
   have h := (Array.all_iff_forall.mp below) bid hb ⟨Nat.zero_le _, hb⟩
   rw [hv] at h
   simp only [Bool.and_eq_true] at h
-  exact ⟨h.1.1, h.1.2, h.2⟩
+  obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+  exact ⟨h1, h2, h3, h4⟩
 
 /-- `bindParams` is prefix-stable: with all slots below `n` and the frame
 exactly `n` wide, an appended suffix is carried through unchanged. -/
@@ -590,7 +598,7 @@ public theorem bindParams_append (blocks : Array Block) (n : Nat)
   cases hb : blocks[bid]? with
   | none => simp [bindParams, hb]
   | some b =>
-    obtain ⟨_, hparams, _⟩ := slotsBelow_of_mem blocks n below bid b hb
+    obtain ⟨_, hparams, _, _⟩ := slotsBelow_of_mem blocks n below bid b hb
     rw [← room] at hparams argsRoom
     simp only [bindParams, hb]
     exact bindArgs_append st after b.params args argsRoom hparams
