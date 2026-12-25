@@ -860,6 +860,38 @@ private def nestedLeaf : Smir.Func := {
 
 #guard Fmir.InlineFunc.lower #[nestedCaller, nestedCallee, nestedLeaf] 0 = none
 
+-- An untyped call site: the argument's runtime type need not match the callee
+-- signature. Both SMIR's `execCall` guard and the spliced dispatch's `bindArgs`
+-- trap `.unreachable`, so the recognizer still accepts the site and the
+-- composition theorem needs no static typing hypothesis.
+private def i64Callee : Smir.Func := {
+  nVals := 1
+  signature := { params := [.i64], results := [] }
+  entry := 0
+  loopBounds := []
+  blocks := #[
+    { params := [(0, .i64)], body := #[], term := .ret [] }
+  ]
+}
+
+private def i32ArgCaller : Smir.Func := {
+  nVals := 1
+  signature := { params := [.i32], results := [] }
+  entry := 0
+  loopBounds := []
+  blocks := #[
+    { params := [], body := #[], term := .call 1 [0] [] 1 [] },
+    { params := [], body := #[], term := .ret [] }
+  ]
+}
+
+#guard (Fmir.InlineFunc.lower #[i32ArgCaller, i64Callee] 0).isSome
+#guard match Fmir.InlineFunc.lower #[i32ArgCaller, i64Callee] 0 with
+  | some p =>
+    reprStr (Fmir.exec p 3 [.i32 7] ByteArray.empty) ==
+      reprStr (Smir.execFunc #[i32ArgCaller, i64Callee] 0 6 [.i32 7] ByteArray.empty)
+  | none => false
+
 private def inlineLoopCaller : Smir.Func := {
   nVals := 0
   signature := { params := [], results := [] }

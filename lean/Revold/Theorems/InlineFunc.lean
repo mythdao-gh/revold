@@ -2438,6 +2438,63 @@ public theorem dispatchStep (site : Site) (checked : site.check = true)
     rw [hsz]
     exact frameSize⟩
 
+/-- The dispatch tick when the argument types do *not* match the entry
+parameters: FMIR traps `unreachable` immediately. -/
+public theorem dispatchStep_trap (site : Site) (checked : site.check = true)
+    (callerEnv : Array Value) (calleeFrame : St)
+    (envSize : callerEnv.size = site.callerSlots)
+    (frameSize : calleeFrame.env.size = site.callee.nVals)
+    (vals : List Value)
+    (read : site.args.map (fun id => callerEnv[id]?.getD (.i32 0)) = vals)
+    (mismatch : vals.map Value.ty ≠ site.paramTypes) :
+    Fmir.step site.program.arms 0 (Relocate.embed callerEnv #[] calleeFrame) =
+      .trap .unreachable := by
+  obtain ⟨argsRoom, arity, entryOk, entryBound, dstRoom, unique, resultRoom,
+    contFits, arms⟩ := checkedSite site checked
+  have found : site.callee.arms[site.callee.entry]? =
+      some site.callee.arms[site.callee.entry] := Array.getElem?_eq_getElem entryBound
+  unfold Site.entryOk at entryOk
+  rw [found] at entryOk
+  simp only [decide_eq_true_eq, Option.all_some] at entryOk
+  have entryParams : site.callee.arms[site.callee.entry].params =
+      (List.range site.args.length).zip site.paramTypes := entryOk
+  rw [← envSize] at argsRoom
+  have fstSlots : ((List.range site.args.length).zip site.paramTypes).map Prod.fst =
+      List.range site.args.length := by
+    rw [List.map_fst_zip (by
+      rw [List.length_range, arity.1]
+      exact Nat.le_refl _)]
+  have frameRoom : (((List.range site.args.length).zip site.paramTypes).map Prod.fst).all
+      (· < calleeFrame.env.size) = true := by
+    rw [fstSlots, List.all_eq_true]
+    intro i hi
+    have hlen : i < site.paramTypes.length := by
+      have : i < site.args.length := List.mem_range.mp hi
+      rw [arity.1] at this
+      exact this
+    rw [frameSize]
+    exact decide_eq_true (Nat.lt_of_lt_of_le hlen arity.2)
+  have step := enterStep callerEnv #[] site.callee (1 + site.callee.arms.size)
+    site.dsts site.resultTypes site.continuationOps site.results
+    calleeFrame site.args site.callee.arms[site.callee.entry]
+    ((List.range site.args.length).zip site.paramTypes)
+    found entryParams argsRoom frameRoom
+  have progEq : site.program = emit site.callee site.callerSlots site.callerSlots
+      (1 + site.callee.arms.size) site.args site.dsts site.resultTypes
+      site.continuationOps site.results := rfl
+  rw [envSize] at step
+  rw [progEq, step]
+  simp only [read, fstSlots]
+  have sndZip : ((List.range site.args.length).zip site.paramTypes).map Prod.snd =
+      site.paramTypes := by
+    rw [List.map_snd_zip (by
+      rw [List.length_range, arity.1]
+      exact Nat.le_refl _)]
+  rw [sndZip]
+  rw [ite_eq_right (by
+    intro hcon
+    exact mismatch hcon.1)]
+
 /-- A finished FMIR run is sticky: extra ticks cannot change a non-timeout
 outcome, at any block or state. -/
 public theorem run_sticky (arms : Array Fmir.Arm) (r : Smir.Res) (hnt : r ≠ .timeout) :
@@ -2713,6 +2770,173 @@ public theorem lower_run_gen (funcs : Array Func) (site : Site)
 
 
 
+/-- The composition with `typed` dropped: the argument types need not match the
+callee's parameters statically, because both sides trap `.unreachable` on a
+runtime type mismatch (SMIR's `execCall` guard, FMIR's dispatch `bindArgs`). -/
+public theorem lower_run_gen_untyped (funcs : Array Func) (site : Site)
+    (checked : site.check = true)
+    (caller : Func)
+    (calleeFunc : Func) (target : FuncId) (hcal : funcs[target]? = some calleeFunc)
+    (nvalsEq : site.callee.nVals = calleeFunc.nVals) (k : Nat)
+    (sim : ∀ (frame : St),
+      Fmir.run site.callee.arms k site.callee.entry frame =
+        Smir.execBlock calleeFunc.blocks funcs (2 * k) calleeFunc.entry frame)
+    (paramAgree : site.paramTypes = calleeFunc.signature.params)
+    (resAgree : site.resultTypes = calleeFunc.signature.results)
+    (slotAgree : site.callerSlots = caller.nVals)
+    (callBlock contBlock : Block) (callId contId : BlockId)
+    (b0 : caller.blocks[callId]? = some callBlock)
+    (contFound : caller.blocks[contId]? = some contBlock)
+    (callTerm : callBlock.term = .call target site.args site.dsts contId [])
+    (contTerm : contBlock.term = .ret site.results)
+    (shape : callBlock.body = #[] ∧ contBlock.params = [])
+    (contBody : contBlock.body = site.continuationOps)
+    (frame : Array Value) (frameSize : frame.size = caller.nVals) (mem : ByteArray)
+    (frameRoom : site.args.all (· < frame.size) = true)
+    (finishes : Fmir.run site.callee.arms k site.callee.entry
+      (Smir.mkFrame calleeFunc
+        (site.args.map (fun id =>
+          (frame[id]?).getD (Value.i32 0))).toArray mem) ≠ .timeout) :
+    Fmir.run site.program.arms (k + 2) site.program.entry
+        (Relocate.embed frame #[] (Smir.mkFrame calleeFunc #[] mem)) =
+      Smir.execBlock caller.blocks funcs (2 * k + 2) callId ⟨frame, mem⟩ := by
+  by_cases htyped : (site.args.map (fun id =>
+      (frame[id]?).getD (Value.i32 0))).map Value.ty = site.paramTypes
+  · exact lower_run_gen funcs site checked caller calleeFunc target hcal nvalsEq k sim
+      paramAgree resAgree slotAgree callBlock contBlock callId contId b0 contFound
+      callTerm contTerm shape contBody frame frameSize mem frameRoom htyped finishes
+  · -- both sides trap `.unreachable` on the argument type mismatch
+    have envLen : frame.size = caller.nVals := frameSize
+    have readRoom : site.args.all (· < frame.size) = true := frameRoom
+    obtain ⟨vals, readOK, lenOK⟩ :=
+      Revold.Theorems.InlineLeaf.read_call ⟨frame, mem⟩ site.args readRoom
+    have valsForm : vals = site.args.map (fun id =>
+        (frame[id]?).getD (Value.i32 0)) :=
+      Revold.Theorems.InlineLeaf.mapM_getD _ _ _ _ readOK
+    -- FMIR side: the dispatch tick traps
+    have frameSz : (Smir.mkFrame calleeFunc #[] mem).env.size = site.callee.nVals := by
+      rw [nvalsEq]
+      exact Revold.Theorems.InlineLeaf.frame_size calleeFunc #[] mem
+    have step := dispatchStep_trap site checked frame (Smir.mkFrame calleeFunc #[] mem)
+      (by rw [frameSize, ← slotAgree]) frameSz vals
+      (by have h : site.args.map (fun id => frame[id]?.getD (Value.i32 0)) = vals :=
+            valsForm.symm
+          simp [h])
+      (by rw [valsForm]; exact htyped)
+    have progEntry : site.program.entry = 0 := rfl
+    have lhs : Fmir.run site.program.arms (k + 2) site.program.entry
+        (Relocate.embed frame #[] (Smir.mkFrame calleeFunc #[] mem)) = .trap .unreachable := by
+      show Fmir.run site.program.arms ((k + 1) + 1) 0 _ = _
+      rw [Fmir.run.eq_def]
+      dsimp only
+      show (match Fmir.step site.program.arms 0 _ with
+            | .next dst next => Fmir.run site.program.arms (k + 1) dst next
+            | .ret v m => .ret v m
+            | .trap reason => .trap reason) = _
+      rw [step]
+    -- SMIR side: execCall's type guard fails
+    have entryBlock : caller.blocks[callId]? = some callBlock := b0
+    have bodyRun : StraightLine.execFrom ⟨frame, mem⟩
+        callBlock.body.toList = .ok ⟨frame, mem⟩ := by
+      rw [shape.1]
+      rfl
+    rw [lhs]
+    rw [Cfg.execBlock_unfold caller.blocks funcs callId
+      ⟨frame, mem⟩ callBlock entryBlock (2 * k + 1), bodyRun]
+    rw [callTerm]
+    simp only
+    rw [Smir.execTerm.eq_def]
+    simp only [Smir.execCall, hcal]
+    have guardFails : ¬ (vals.map Value.ty = calleeFunc.signature.params) := by
+      rw [valsForm, ← paramAgree]
+      exact htyped
+    simp only [Smir.callArgs, readOK]
+    rw [ite_eq_right (by
+      intro hcon
+      exact guardFails hcon.2)]
+
+/-- Generalized whole-function call-site composition, derived from the
+frame-general run-level `lower_run_gen`: the callee's FMIR program only needs
+to simulate SMIR's `execBlock` (same entry, same slot count), not be literally
+the `FromSmir` image. -/
+public theorem lower_exec_gen_untyped (funcs : Array Func) (fid : FuncId) (site : Site)
+    (checked : site.check = true)
+    (caller : Func) (hcaller : funcs[fid]? = some caller)
+    (calleeFunc : Func) (target : FuncId) (hcal : funcs[target]? = some calleeFunc)
+    (nvalsEq : site.callee.nVals = calleeFunc.nVals) (k : Nat)
+    (sim : ∀ (frame : St),
+      Fmir.run site.callee.arms k site.callee.entry frame =
+        Smir.execBlock calleeFunc.blocks funcs (2 * k) calleeFunc.entry frame)
+    (paramAgree : site.paramTypes = calleeFunc.signature.params)
+    (resAgree : site.resultTypes = calleeFunc.signature.results)
+    (slotAgree : site.callerSlots = caller.nVals)
+    (callBlock contBlock : Block) (contId : BlockId)
+    (b0 : caller.blocks[0]? = some callBlock)
+    (contFound : caller.blocks[contId]? = some contBlock)
+    (callTerm : callBlock.term = .call target site.args site.dsts contId [])
+    (contTerm : contBlock.term = .ret site.results)
+    (shape : caller.entry = 0 ∧ callBlock.body = #[] ∧ contBlock.params = [])
+    (contBody : contBlock.body = site.continuationOps)
+    (args : List Value) (mem : ByteArray)
+    (fit : args.length ≤ caller.nVals)
+    (frameRoom : site.args.all (· < caller.nVals) = true)
+    (finishes : Fmir.run site.callee.arms k site.callee.entry
+      (Smir.mkFrame calleeFunc
+        (site.args.map (fun id =>
+          (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).toArray mem) ≠ .timeout) :
+    Fmir.exec site.program (k + 2) args mem =
+      Smir.execFunc funcs fid (2 * k + 2) args mem := by
+  rw [Func.execFunc_entry funcs fid caller (2 * k + 2) args mem hcaller]
+  -- the spliced entry state is the caller prefix with a fresh callee frame
+  have emitNVals : site.program.nVals = caller.nVals + site.callee.nVals := by
+    unfold Site.program Fmir.InlineFunc.emit
+    rw [slotAgree]
+  have mkFrameNil : (Smir.mkFrame calleeFunc #[] mem).env =
+      Revold.Theorems.InlineLeaf.zeros calleeFunc.nVals := by
+    simp [Smir.mkFrame, Revold.Theorems.InlineLeaf.zeros]
+  have envEq : List.foldl (fun e i => e.set! i args[i]!)
+      (List.replicate (caller.nVals + site.callee.nVals) (Value.i32 0)).toArray
+      (List.range args.length)
+      = Func.entryEnv caller args ++ (Smir.mkFrame calleeFunc #[] mem).env := by
+    rw [show (List.replicate (caller.nVals + site.callee.nVals) (Value.i32 0)).toArray
+        = Revold.Theorems.InlineLeaf.zeros (caller.nVals + site.callee.nVals) from rfl]
+    rw [nvalsEq, Revold.Theorems.InlineLeaf.zeros_add,
+      Revold.Theorems.InlineLeaf.append_arg_writes
+        (Revold.Theorems.InlineLeaf.zeros caller.nVals)
+        (Revold.Theorems.InlineLeaf.zeros calleeFunc.nVals)
+        args (List.range args.length) (by
+        intro i hi
+        rw [Revold.Theorems.InlineLeaf.zeros_size]
+        exact Nat.lt_of_lt_of_le (List.mem_range.mp hi) fit)]
+    rw [mkFrameNil]
+    rfl
+  have initIs : (⟨Func.entryEnv caller args ++ (Smir.mkFrame calleeFunc #[] mem).env,
+      mem⟩ : St)
+      = Relocate.embed (Func.entryEnv caller args) #[] (Smir.mkFrame calleeFunc #[] mem) := by
+    unfold Relocate.embed
+    rfl
+  unfold Fmir.exec
+  rw [emitNVals]
+  show Fmir.run site.program.arms (k + 2) site.program.entry
+      (⟨List.foldl (fun e i => e.set! i args[i]!)
+          (List.replicate (caller.nVals + site.callee.nVals) (Value.i32 0)).toArray
+          (List.range args.length), mem⟩ : St) = _
+  rw [envEq]
+  have h := lower_run_gen_untyped funcs site checked caller calleeFunc target hcal nvalsEq k sim
+    paramAgree resAgree
+    slotAgree callBlock contBlock 0 contId b0 contFound callTerm contTerm
+    ⟨shape.2.1, shape.2.2⟩ contBody
+    (Func.entryEnv caller args) (Func.entryEnv_length caller args) mem
+    (by rw [Func.entryEnv_length]; exact frameRoom)
+    finishes
+  have progEntry : site.program.entry = 0 := rfl
+  rw [progEntry, shape.1]
+  have hembed : (⟨Func.entryEnv caller args ++ (Smir.mkFrame calleeFunc #[] mem).env,
+      mem⟩ : St)
+      = Relocate.embed (Func.entryEnv caller args) #[] (Smir.mkFrame calleeFunc #[] mem) := rfl
+  rw [hembed]
+  exact h
+
 /-- Generalized whole-function call-site composition, derived from the
 frame-general run-level `lower_run_gen`: the callee's FMIR program only needs
 to simulate SMIR's `execBlock` (same entry, same slot count), not be literally
@@ -2847,9 +3071,6 @@ public theorem lower_exec_of_lower (funcs : Array Func) (fid : FuncId)
     (prog : site.program = p)
     (k : Nat) (args : List Value) (mem : ByteArray)
     (fit : ∀ caller, funcs[fid]? = some caller → args.length ≤ caller.nVals)
-    (typed : ∀ caller : Func, funcs[fid]? = some caller →
-      (site.args.map (fun id => (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).map
-        Value.ty = site.paramTypes)
     (finishes : ∀ (caller calleeFunc : Func), funcs[fid]? = some caller →
       Fmir.run site.callee.arms k site.callee.entry
         (Smir.mkFrame calleeFunc
@@ -2862,21 +3083,60 @@ public theorem lower_exec_of_lower (funcs : Array Func) (fid : FuncId)
     hcaller, hcal, hlowered, hsiteCal, hentry, hb0, hcont'eq, heparams, hebody, hcparams,
     hcall, hcont, hparams, hresults, hcontOps, hres, hslots⟩ :=
     inspect_full funcs fid site hi
-  -- checker facts
-  obtain ⟨argsRoom, arity, entryOk, entryBound, dstRoom, unique, resultRoom,
-    contFits, arms⟩ := checkedSite site checked
-  -- the two side conditions instantiate at the extracted caller and callee
-  have typed' := typed caller hcaller
   have fin' := finishes caller calleeFunc hcaller
-  have h := lower_exec funcs fid site checked caller hcaller calleeFunc target hcal
-    (by rwa [← hsiteCal] at hlowered) hparams hresults hslots
-    entry cont contId hb0 hcont'eq hcall (by rw [hres]; exact hcont)
-    ⟨hentry, hebody, hcparams⟩
-    (by rw [hcontOps])
-    k args mem (fit caller hcaller)
-    (by rwa [← hslots])
-    typed' fin'
-  rwa [prog] at h
+  -- untyped run-level form, at the caller prefix and the embedding of a fresh frame
+  have run := lower_run_gen_untyped funcs site checked caller calleeFunc target hcal
+    (lower_shape calleeFunc site.callee (by rwa [← hsiteCal] at hlowered)).2.1
+    k (fun frame => by
+      rw [calleeAgrees funcs calleeFunc site.callee (by rwa [← hsiteCal] at hlowered) frame k
+        site.callee.entry]
+      rw [(lower_shape calleeFunc site.callee (by rwa [← hsiteCal] at hlowered)).1])
+    hparams hresults hslots entry cont 0 contId hb0 hcont'eq hcall
+    (by rw [hres]; exact hcont) ⟨hebody, hcparams⟩
+    (by rw [hcontOps]) (Func.entryEnv caller args) (Func.entryEnv_length caller args) mem
+    (by
+      show (site.args.all fun x => decide (x < (Func.entryEnv caller args).size)) = true
+      rw [Func.entryEnv_length, ← hslots]
+      exact (checkedSite site checked).argsRoom)
+    fin'
+  -- turn the run-level equation into the whole-function one
+  rw [Func.execFunc_entry funcs fid caller (2 * k + 2) args mem hcaller]
+  rw [← prog]
+  have emitNVals : site.program.nVals = caller.nVals + site.callee.nVals := by
+    unfold Site.program Fmir.InlineFunc.emit
+    rw [hslots]
+  have mkFrameNil : (Smir.mkFrame calleeFunc #[] mem).env =
+      Revold.Theorems.InlineLeaf.zeros calleeFunc.nVals := by
+    simp [Smir.mkFrame, Revold.Theorems.InlineLeaf.zeros]
+  have envEq : List.foldl (fun e i => e.set! i args[i]!)
+      (List.replicate (caller.nVals + site.callee.nVals) (Value.i32 0)).toArray
+      (List.range args.length)
+      = Func.entryEnv caller args ++ (Smir.mkFrame calleeFunc #[] mem).env := by
+    rw [show (List.replicate (caller.nVals + site.callee.nVals) (Value.i32 0)).toArray
+        = Revold.Theorems.InlineLeaf.zeros (caller.nVals + site.callee.nVals) from rfl]
+    rw [(lower_shape calleeFunc site.callee (by rwa [← hsiteCal] at hlowered)).2.1,
+      Revold.Theorems.InlineLeaf.zeros_add,
+      Revold.Theorems.InlineLeaf.append_arg_writes
+        (Revold.Theorems.InlineLeaf.zeros caller.nVals)
+        (Revold.Theorems.InlineLeaf.zeros calleeFunc.nVals)
+        args (List.range args.length) (by
+        intro i hi
+        rw [Revold.Theorems.InlineLeaf.zeros_size]
+        exact Nat.lt_of_lt_of_le (List.mem_range.mp hi) (fit caller hcaller))]
+    rw [mkFrameNil]
+    rfl
+  have hembed : (⟨Func.entryEnv caller args ++ (Smir.mkFrame calleeFunc #[] mem).env, mem⟩ : St)
+      = Relocate.embed (Func.entryEnv caller args) #[] (Smir.mkFrame calleeFunc #[] mem) := rfl
+  unfold Fmir.exec
+  rw [emitNVals]
+  show Fmir.run site.program.arms (k + 2) site.program.entry
+      (⟨List.foldl (fun e i => e.set! i args[i]!)
+          (List.replicate (caller.nVals + site.callee.nVals) (Value.i32 0)).toArray
+          (List.range args.length), mem⟩ : St) = _
+  rw [envEq, hembed]
+  have progEntry : site.program.entry = 0 := rfl
+  rw [progEntry, hentry]
+  exact run
 
 public theorem entryEnv_mkFrame (f : Func) (vals : List Value) (mem : ByteArray)
     (room : vals.length ≤ f.nVals) :
@@ -2968,10 +3228,7 @@ public theorem lower_exec_of_acyclic (funcs : Array Func) (fid : FuncId)
       Fmir.FromSmir.lower calleeFunc = some site.callee →
         AcyclicFuel.infer calleeFunc = some budget)
     (args : List Value) (mem : ByteArray)
-    (fit : ∀ caller, funcs[fid]? = some caller → args.length ≤ caller.nVals)
-    (typed : ∀ caller : Func, funcs[fid]? = some caller →
-      (site.args.map (fun id => (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).map
-        Value.ty = site.paramTypes) :
+    (fit : ∀ caller, funcs[fid]? = some caller → args.length ≤ caller.nVals) :
     Fmir.exec p (budget / 2 + 2) args mem =
       Smir.execFunc funcs fid (2 * (budget / 2) + 2) args mem := by
   obtain ⟨caller, calleeFunc, callee, target, entry, cont, contId, results,
@@ -3012,15 +3269,20 @@ public theorem lower_exec_of_acyclic (funcs : Array Func) (fid : FuncId)
     rw [envEq] at sound
     rw [even]
     exact sound
-  have typed' := typed caller hcaller
-  have h := lower_exec funcs fid site checked caller hcaller calleeFunc target hcal
-    hl hparams hresults hslots
+  have h := lower_exec_gen_untyped funcs fid site checked caller hcaller calleeFunc target hcal
+    (lower_shape calleeFunc site.callee hl).2.1 (budget / 2)
+    (fun frame => by
+      rw [calleeAgrees funcs calleeFunc site.callee hl frame (budget / 2) site.callee.entry]
+      rw [(lower_shape calleeFunc site.callee hl).1])
+    hparams hresults hslots
     entry cont contId hb0 hcont'eq hcall (by rw [hres]; exact hcont)
     ⟨hentry, hebody, hcparams⟩
     (by rw [hcontOps])
-    (budget / 2) args mem (fit caller hcaller)
-    (by rwa [← hslots])
-    typed' finishes
+    args mem (fit caller hcaller)
+    (by
+      show (site.args.all fun x => decide (x < caller.nVals)) = true
+      rwa [← hslots])
+    finishes
   rw [prog] at h
   exact h
 
