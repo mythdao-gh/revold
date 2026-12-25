@@ -77,7 +77,10 @@ theorem for one checked call site: at a caller-supplied callee tick budget `k`
 and agrees with SMIR's `execCall` at `2 * (k + 2)` fuel. `lower_exec_of_lower`
 extracts every structural hypothesis of `lower_exec` from the actual recognizer
 output, leaving only the two semantic side conditions (argument types and
-callee settlement). Dependency-order multi-call splicing is still open.
+callee settlement). When the callee is certified acyclic by `AcyclicFuel.infer`,
+`lower_exec_of_acyclic` discharges the settlement condition outright, with the
+budget given by the inferred fuel (`budget / 2 + 2` FMIR ticks). Dependency-order
+multi-call splicing is still open.
 
 `Site.check` requires every slot a callee names — parameters, instruction
 operands, and *transfer* operands — to lie inside the callee's own frame. This
