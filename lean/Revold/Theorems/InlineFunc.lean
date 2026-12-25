@@ -3366,4 +3366,196 @@ public theorem lower_equiv_of_bounded (funcs : Array Func) (fid : FuncId)
     · intro h; exact ⟨2 * calleeTicks + 2, h⟩
   rw [fFixed, sFixed, hmain]
 
+/-- A body that fits a frame of size `n` also fits the relocated frame. -/
+public theorem fits_shift (base n : Nat) (ops : Array Instr)
+    (h : Smir.Relocate.fits n ops = true) :
+    Smir.Relocate.fits (base + n) (ops.map (Smir.Relocate.instr base)) = true := by
+  unfold Smir.Relocate.fits at h ⊢
+  rw [Array.all_map]
+  refine Array.all_iff_forall.mpr fun i hi _ => ?_
+  have h' := Array.all_iff_forall.mp h i hi ⟨Nat.zero_le _, hi⟩
+  exact Relocate.instr_fits base n (ops[i]'hi) h'
+
+/-- Fitting a frame is monotone in the frame size. -/
+public theorem fits_mono {n m : Nat} (le : n ≤ m) (ops : Array Instr)
+    (h : Smir.Relocate.fits n ops = true) : Smir.Relocate.fits m ops = true := by
+  unfold Smir.Relocate.fits at h ⊢
+  refine Array.all_iff_forall.mpr fun i hi _ => ?_
+  have h' := Array.all_iff_forall.mp h i hi ⟨Nat.zero_le _, hi⟩
+  rewrite [List.all_eq_true] at h' ⊢
+  intro id hid
+  exact decide_eq_true (Nat.lt_of_lt_of_le (decide_eq_true_eq.mp (h' id hid)) le)
+
+/-- Every slot bound is monotone in the bound. -/
+public theorem all_lt_mono {l : List ValId} {n m : Nat} (le : n ≤ m)
+    (h : l.all (· < n) = true) : l.all (· < m) = true := by
+  rw [List.all_eq_true] at h ⊢
+  intro x hx
+  exact decide_eq_true (Nat.lt_of_lt_of_le (decide_eq_true_eq.mp (h x hx)) le)
+
+/-- Shifting a bounded list shifts its bound. -/
+public theorem all_lt_shift {l : List ValId} {n : Nat} (base : Nat)
+    (h : l.all (· < n) = true) : (l.map (base + ·)).all (· < base + n) = true := by
+  rw [List.all_eq_true] at h ⊢
+  intro x hx
+  obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+  exact decide_eq_true (Nat.add_lt_add_left (decide_eq_true_eq.mp (h y hy)) base)
+
+public theorem transferVals_shift (base pc landing : Nat) (t : Fmir.Transfer) :
+    transferVals (shiftTransfer base pc landing t) = (transferVals t).map (base + ·) := by
+  cases t <;> simp [shiftTransfer, transferVals]
+
+public theorem nodup_shift (base : Nat) (l : List ValId) (h : l.Nodup) :
+    (l.map (base + ·)).Nodup := by
+  induction l with
+  | nil => exact List.nodup_nil
+  | cons x rest ih =>
+    rw [List.nodup_cons] at h
+    rw [List.map_cons, List.nodup_cons]
+    refine ⟨?_, ih h.2⟩
+    intro hmem
+    obtain ⟨y, hy, heq⟩ := List.mem_map.mp hmem
+    have : x = y := Nat.add_left_cancel heq.symm
+    exact h.1 (this ▸ hy)
+
+/-- Every arm of the spliced layout comes from one of its three regions. -/
+public theorem emit_region (p : Fmir.Program) (cs landing : Nat) (args : List ValId)
+    (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
+    (i : Nat) (a : Fmir.Arm)
+    (found : (emit p cs cs landing args dsts types cont results).arms[i]? = some a) :
+    (i = 0 ∧ a = ⟨[], #[], .jump (1 + p.entry) args⟩) ∨
+    (∃ (j : Nat) (b : Fmir.Arm), p.arms[j]? = some b ∧ i = j + 1 ∧
+      a = shiftArm cs 1 landing b) ∨
+    (i = p.arms.size + 1 ∧ a = ⟨dsts.zip types, cont, .ret results⟩) := by
+  have size : (emit p cs cs landing args dsts types cont results).arms.size = p.arms.size + 2 := by
+    unfold emit; simp; omega
+  have bound : i < p.arms.size + 2 := by rw [← size]; exact (Array.getElem?_eq_some_iff.mp found).1
+  by_cases h0 : i = 0
+  · left
+    refine ⟨h0, ?_⟩
+    subst h0
+    have e := Fmir.InlineFunc.emit_entry p cs cs landing args dsts types cont results
+    rw [e] at found
+    exact (Option.some.inj found).symm
+  · by_cases hlast : i = p.arms.size + 1
+    · right; right
+      refine ⟨hlast, ?_⟩
+      subst hlast
+      have e := Fmir.InlineFunc.emit_landing p cs cs landing args dsts types cont results
+      rw [e] at found
+      exact (Option.some.inj found).symm
+    · right; left
+      have hj : i - 1 < p.arms.size := by omega
+      refine ⟨i - 1, p.arms[i - 1]'hj, Array.getElem?_eq_getElem hj, by omega, ?_⟩
+      have e := armAt p cs cs landing args dsts types cont results (i - 1) (p.arms[i - 1]'hj)
+        (Array.getElem?_eq_getElem hj)
+      have hidx : i - 1 + 1 = i := by omega
+      rw [hidx] at e
+      rw [e] at found
+      exact (Option.some.inj found).symm
+
+/-- A checked site's spliced program is a valid `Good` callee: this is the
+invariant needed to splice an already-spliced program in dependency order. -/
+public theorem emit_good (site : Site) (checked : site.check = true) :
+    Good site.program := by
+  obtain ⟨argsRoom, arity, entryOk, entryBound, dstRoom, unique, resultRoom,
+    contFits, arms⟩ := checkedSite site checked
+  have good := (good_of_check site checked).1
+  have nv : site.program.nVals = site.callerSlots + site.callee.nVals := by
+    unfold Site.program emit; rfl
+  have progIs : site.program = emit site.callee site.callerSlots site.callerSlots
+      (1 + site.callee.arms.size) site.args site.dsts site.resultTypes
+      site.continuationOps site.results := rfl
+  -- per-region arm facts
+  have dOps : Smir.Relocate.fits site.program.nVals (#[] : Array Instr) = true := by
+    simp [Smir.Relocate.fits]
+  have dParams : ((([] : List (ValId × Ty)).map Prod.fst).Nodup) ∧
+      ((([] : List (ValId × Ty)).map Prod.fst).all (· < site.program.nVals)) = true := by
+    simp
+  have dTrans : (transferVals (.jump (1 + site.callee.entry) site.args)).all
+      (· < site.program.nVals) = true := by
+    simp only [transferVals]
+    rw [nv]
+    exact all_lt_mono (Nat.le_add_right _ _) argsRoom
+  have lOps : Smir.Relocate.fits site.program.nVals site.continuationOps = true := by
+    rw [nv]
+    exact fits_mono (Nat.le_add_right _ _) site.continuationOps contFits
+  have lParams : ((site.dsts.zip site.resultTypes).map Prod.fst).Nodup ∧
+      ((site.dsts.zip site.resultTypes).map Prod.fst).all (· < site.program.nVals) = true := by
+    have fstEq : (site.dsts.zip site.resultTypes).map Prod.fst = site.dsts := by
+      rw [List.map_fst_zip (by omega)]
+    rw [fstEq]
+    refine ⟨unique.1, ?_⟩
+    rw [nv]
+    exact all_lt_mono (Nat.le_add_right _ _) dstRoom
+  have lTrans : (transferVals (.ret site.results)).all (· < site.program.nVals) = true := by
+    simp only [transferVals]
+    rw [nv]
+    exact all_lt_mono (Nat.le_add_right _ _) resultRoom
+  -- helper: per-arm facts for a shifted callee arm
+  have sOps : ∀ (j : Nat) (b : Fmir.Arm) (hb : site.callee.arms[j]? = some b),
+      Smir.Relocate.fits site.program.nVals
+        (shiftArm site.callerSlots 1 (1 + site.callee.arms.size) b).ops = true := by
+    intro j b hb
+    have h := (good.ops j b hb)
+    have opsEq : (shiftArm site.callerSlots 1 (1 + site.callee.arms.size) b).ops =
+        b.ops.map (Smir.Relocate.instr site.callerSlots) := rfl
+    rw [opsEq, nv]
+    exact fits_shift site.callerSlots site.callee.nVals b.ops h
+  have sParams : ∀ (j : Nat) (b : Fmir.Arm) (hb : site.callee.arms[j]? = some b),
+      ((shiftArm site.callerSlots 1 (1 + site.callee.arms.size) b).params.map Prod.fst).Nodup ∧
+      ((shiftArm site.callerSlots 1 (1 + site.callee.arms.size) b).params.map Prod.fst).all
+        (· < site.program.nVals) = true := by
+    intro j b hb
+    have h := good.params j b hb
+    have pEq : (shiftArm site.callerSlots 1 (1 + site.callee.arms.size) b).params.map Prod.fst =
+        (b.params.map Prod.fst).map (site.callerSlots + ·) := by
+      unfold shiftArm
+      rw [List.map_map, List.map_map]
+      congr 1
+    rw [pEq]
+    refine ⟨nodup_shift site.callerSlots _ h.1, ?_⟩
+    rw [nv]
+    exact all_lt_shift site.callerSlots h.2
+  have sTrans : ∀ (j : Nat) (b : Fmir.Arm) (hb : site.callee.arms[j]? = some b),
+      (transferVals (shiftArm site.callerSlots 1 (1 + site.callee.arms.size) b).transfer).all
+        (· < site.program.nVals) = true := by
+    intro j b hb
+    have h := good.transferRoom j b hb
+    have tEq : (shiftArm site.callerSlots 1 (1 + site.callee.arms.size) b).transfer =
+        shiftTransfer site.callerSlots 1 (1 + site.callee.arms.size) b.transfer := rfl
+    rw [tEq, transferVals_shift, nv]
+    exact all_lt_shift site.callerSlots h
+  -- assemble: each field by region
+  have region : ∀ (i : Nat) (a : Fmir.Arm), site.program.arms[i]? = some a →
+      (site.program.nVals = site.callerSlots + site.callee.nVals) := fun _ _ _ => nv
+  refine ⟨?_, ?_, ?_⟩
+  · -- ops
+    intro i a found
+    rw [progIs] at found
+    rcases emit_region site.callee site.callerSlots (1 + site.callee.arms.size) site.args
+        site.dsts site.resultTypes site.continuationOps site.results i a found with
+      ⟨_, rfl⟩ | ⟨j, b, hb, _, rfl⟩ | ⟨_, rfl⟩
+    · exact dOps
+    · exact sOps j b hb
+    · exact lOps
+  · -- params
+    intro i a found
+    rw [progIs] at found
+    rcases emit_region site.callee site.callerSlots (1 + site.callee.arms.size) site.args
+        site.dsts site.resultTypes site.continuationOps site.results i a found with
+      ⟨_, rfl⟩ | ⟨j, b, hb, _, rfl⟩ | ⟨_, rfl⟩
+    · exact dParams
+    · exact sParams j b hb
+    · exact lParams
+  · -- transfer room
+    intro i a found
+    rw [progIs] at found
+    rcases emit_region site.callee site.callerSlots (1 + site.callee.arms.size) site.args
+        site.dsts site.resultTypes site.continuationOps site.results i a found with
+      ⟨_, rfl⟩ | ⟨j, b, hb, _, rfl⟩ | ⟨_, rfl⟩
+    · exact dTrans
+    · exact sTrans j b hb
+    · exact lTrans
+
 end Revold.Theorems.InlineFunc
