@@ -39,6 +39,7 @@ public import Revold.Theorems.ModuleFuel
 public import Revold.Theorems.SmirFuel
 public import Revold.Theorems.CallAgreement
 public import Revold.Theorems.Relocate
+public import Revold.Theorems.PrefixStable
 public import Revold.Theorems.InlineLeaf
 public import Revold.Theorems.InlineFunc
 public import Revold.Theorems.Flatten
