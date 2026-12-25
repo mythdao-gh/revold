@@ -2496,18 +2496,19 @@ public theorem calleeAgrees (funcs : Array Func) (calleeFunc : Func) (p : Fmir.P
   rw [harms]
   exact Flatten.run_agrees calleeFunc.blocks funcs checked k bid frame
 
-/-- The end-to-end call-inlining composition: a checked single-call site
-lowers to a spliced FMIR program whose dispatch, callee run, and landing
-agree with SMIR's `execCall`. The callee's tick budget `k` is supplied by
-the caller; the splice runs in `k + 2` FMIR ticks against SMIR fuel
-`2 * k + 2`. `finishes` says the callee settles (returns or traps) within
-the budget — a timeout callee keeps running in the splice while SMIR has
-already reported timeout, so the fixed-tick pairing needs it. -/
-public theorem lower_exec (funcs : Array Func) (fid : FuncId) (site : Site)
+/-- Generalized call-site composition: the callee's FMIR program only needs to
+simulate SMIR's `execBlock` (same entry, same slot count), not be literally the
+`FromSmir` image. This lets an already-verified spliced program serve as the
+callee of a further splice (dependency-order inlining). -/
+public theorem lower_exec_gen (funcs : Array Func) (fid : FuncId) (site : Site)
     (checked : site.check = true)
     (caller : Func) (hcaller : funcs[fid]? = some caller)
     (calleeFunc : Func) (target : FuncId) (hcal : funcs[target]? = some calleeFunc)
-    (lowered : Fmir.FromSmir.lower calleeFunc = some site.callee)
+    (entryEq : site.callee.entry = calleeFunc.entry)
+    (nvalsEq : site.callee.nVals = calleeFunc.nVals)
+    (sim : ∀ (frame : St) (m : Nat) (bid : BlockId),
+      Fmir.run site.callee.arms m bid frame =
+        Smir.execBlock calleeFunc.blocks funcs (2 * m) bid frame)
     (paramAgree : site.paramTypes = calleeFunc.signature.params)
     (resAgree : site.resultTypes = calleeFunc.signature.results)
     (slotAgree : site.callerSlots = caller.nVals)
@@ -2560,20 +2561,17 @@ public theorem lower_exec (funcs : Array Func) (fid : FuncId) (site : Site)
     rw [valsForm, lenOK]
     have h := (checkedSite site checked).arity.2
     rw [← (checkedSite site checked).arity.1] at h
-    rw [(lower_shape calleeFunc site.callee lowered).2.1] at h
+    rw [nvalsEq] at h
     exact h
   have guardTyped : vals.map Value.ty = calleeFunc.signature.params := by
     rw [valsForm, typed, paramAgree]
   simp only [Smir.callArgs, readOK, guardRoom, List.size_toArray, guardTyped, true_and]
-  -- SMIR's callee run is the FMIR run (calleeAgrees)
-  rw [← calleeAgrees funcs calleeFunc site.callee lowered
-    (Smir.mkFrame calleeFunc vals.toArray mem) k calleeFunc.entry]
+  -- SMIR's callee run is the FMIR run (`sim`)
+  rw [← sim (Smir.mkFrame calleeFunc vals.toArray mem) k calleeFunc.entry]
   -- FMIR side: unfold exec, bridge the initial state to the embedded form
   have emitNVals : site.program.nVals = caller.nVals + site.callee.nVals := by
     unfold Site.program Fmir.InlineFunc.emit
     rw [slotAgree]
-  have nvalsEq : site.callee.nVals = calleeFunc.nVals :=
-    (lower_shape calleeFunc site.callee lowered).2.1
   have mkFrameNil : (Smir.mkFrame calleeFunc #[] mem).env =
       Revold.Theorems.InlineLeaf.zeros calleeFunc.nVals := by
     simp [Smir.mkFrame, Revold.Theorems.InlineLeaf.zeros]
@@ -2676,7 +2674,7 @@ public theorem lower_exec (funcs : Array Func) (fid : FuncId) (site : Site)
     (Smir.mkFrame calleeFunc vals.toArray mem)
     (by
       rw [Revold.Theorems.InlineLeaf.frame_size]
-      exact ((lower_shape calleeFunc site.callee lowered).2.1).symm)
+      exact nvalsEq.symm)
     (by
       have h := (checkedSite site checked).dstRoom
       rwa [← beforeSz] at h)
@@ -2691,8 +2689,6 @@ public theorem lower_exec (funcs : Array Func) (fid : FuncId) (site : Site)
     (good_of_check site checked).2
     k site.callee.entry ebound
   -- put the goal into the emit form and align the entry index
-  have entryEq : site.callee.entry = calleeFunc.entry :=
-    (lower_shape calleeFunc site.callee lowered).1
   rw [← entryEq]
   rw [progIs]
   simp only [ite_true]
@@ -2755,6 +2751,43 @@ public theorem lower_exec (funcs : Array Func) (fid : FuncId) (site : Site)
   | ok st =>
     exact absurd calleeRun (noOk _ _ _ _ _ rfl st)
 
+
+
+/-- The original composition as a corollary of `lower_exec_gen`, with the
+`FromSmir` lowering supplying the callee simulation. -/
+public theorem lower_exec (funcs : Array Func) (fid : FuncId) (site : Site)
+    (checked : site.check = true)
+    (caller : Func) (hcaller : funcs[fid]? = some caller)
+    (calleeFunc : Func) (target : FuncId) (hcal : funcs[target]? = some calleeFunc)
+    (lowered : Fmir.FromSmir.lower calleeFunc = some site.callee)
+    (paramAgree : site.paramTypes = calleeFunc.signature.params)
+    (resAgree : site.resultTypes = calleeFunc.signature.results)
+    (slotAgree : site.callerSlots = caller.nVals)
+    (callBlock contBlock : Block) (contId : BlockId)
+    (b0 : caller.blocks[0]? = some callBlock)
+    (contFound : caller.blocks[contId]? = some contBlock)
+    (callTerm : callBlock.term = .call target site.args site.dsts contId [])
+    (contTerm : contBlock.term = .ret site.results)
+    (shape : caller.entry = 0 ∧ caller.blocks.size = 2 ∧
+      callBlock.params = [] ∧ callBlock.body = #[] ∧ contBlock.params = [])
+    (contBody : contBlock.body = site.continuationOps)
+    (k : Nat) (args : List Value) (mem : ByteArray)
+    (fit : args.length ≤ caller.nVals)
+    (frameRoom : site.args.all (· < caller.nVals) = true)
+    (typed : (site.args.map (fun id =>
+        (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).map Value.ty = site.paramTypes)
+    (finishes : Fmir.run site.callee.arms k site.callee.entry
+      (Smir.mkFrame calleeFunc
+        (site.args.map (fun id =>
+          (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).toArray mem) ≠ .timeout) :
+    Fmir.exec site.program (k + 2) args mem =
+      Smir.execFunc funcs fid (2 * k + 2) args mem :=
+  lower_exec_gen funcs fid site checked caller hcaller calleeFunc target hcal
+    (lower_shape calleeFunc site.callee lowered).1
+    (lower_shape calleeFunc site.callee lowered).2.1
+    (calleeAgrees funcs calleeFunc site.callee lowered)
+    paramAgree resAgree slotAgree callBlock contBlock contId b0 contFound callTerm contTerm
+    shape contBody k args mem fit frameRoom typed finishes
 /-- The recognizer-level capstone: whenever the recognizer accepts a caller
 and `Site.check` passes, the spliced program's run at `k + 2` FMIR ticks
 equals SMIR's execution of the caller at `2 * (k + 2)` fuel. All structural
