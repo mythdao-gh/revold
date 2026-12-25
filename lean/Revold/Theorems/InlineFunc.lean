@@ -1001,7 +1001,7 @@ public theorem landingRun (p : Fmir.Program) (eargs : List ValId) (dsts : List V
 
 
 /-- A spliced callee contains no checked-indirect transfer. -/
-public def NoChecked (p : Fmir.Program) : Prop :=
+@[expose] public def NoChecked (p : Fmir.Program) : Prop :=
   ∀ (i : Nat) (a : Fmir.Arm), p.arms[i]? = some a →
     ∀ sel targets sargs, a.transfer ≠ .selectChecked sel targets sargs
 
@@ -3557,5 +3557,101 @@ public theorem emit_good (site : Site) (checked : site.check = true) :
     · exact dTrans
     · exact sTrans j b hb
     · exact lTrans
+
+public theorem blocks_all_lt_of_all_lt_shift {l : List BlockId} {base n m : Nat}
+    (h : l.all (· < n) = true) (le : base + n ≤ m) :
+    (l.map (base + ·)).all (· < m) = true := by
+  rw [List.all_eq_true] at h ⊢
+  intro x hx
+  obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+  exact decide_eq_true (Nat.lt_of_lt_of_le (Nat.add_lt_add_left (decide_eq_true_eq.mp (h y hy)) base) le)
+
+
+/-- The bound `1 + x < n + 2` from `x < n`. -/
+public theorem succ_lt_add_two {x n : Nat} (h : x < n) : 1 + x < n + 2 := by
+  rw [Nat.add_comm]
+  exact Nat.lt_trans (Nat.succ_lt_succ h) (Nat.lt_succ_self (n + 1))
+
+/-- The spliced program contains no checked-indirect edge when the callee's
+own does not (holds for every `FromSmir`-lowered callee). -/
+public theorem emit_noChecked (site : Site) (calleeNo : NoChecked site.callee) :
+    NoChecked site.program := by
+  have progIs : site.program = emit site.callee site.callerSlots site.callerSlots
+      (1 + site.callee.arms.size) site.args site.dsts site.resultTypes
+      site.continuationOps site.results := rfl
+  have hno := calleeNo
+  unfold NoChecked at hno
+  show ∀ (i : Nat) (a : Fmir.Arm), site.program.arms[i]? = some a →
+    ∀ sel tgts sargs, a.transfer ≠ .selectChecked sel tgts sargs
+  intro i a found sel tgts sargs heq
+  rw [progIs] at found
+  rcases emit_region site.callee site.callerSlots (1 + site.callee.arms.size) site.args
+      site.dsts site.resultTypes site.continuationOps site.results i a found with
+    ⟨_, rfl⟩ | ⟨j, b, hb, _, rfl⟩ | ⟨_, rfl⟩
+  · simp at heq
+  · simp only [shiftArm, shiftTransfer] at heq
+    cases ht : b.transfer with
+    | selectChecked s t ar => exact hno j b hb s t ar ht
+    | _ => simp [ht] at heq
+  · simp at heq
+
+/-- Every successor edge of the spliced program stays inside its own arm
+array, given the same for the callee. -/
+public theorem emit_targetsIn (site : Site) (checked : site.check = true)
+    (calleeNo : NoChecked site.callee)
+    (calleeIn : ∀ (j : Nat) (b : Fmir.Arm), site.callee.arms[j]? = some b →
+      (transferTargets b.transfer).all (· < site.callee.arms.size) = true) :
+    ∀ (i : Nat) (a : Fmir.Arm), site.program.arms[i]? = some a →
+      (transferTargets a.transfer).all (· < site.program.arms.size) = true := by
+  have progIs : site.program = emit site.callee site.callerSlots site.callerSlots
+      (1 + site.callee.arms.size) site.args site.dsts site.resultTypes
+      site.continuationOps site.results := rfl
+  have psize : site.program.arms.size = site.callee.arms.size + 2 := by
+    rw [progIs]; unfold emit; simp; omega
+  have hno := calleeNo
+  unfold NoChecked at hno
+  intro i a found
+  rw [progIs] at found
+  rcases emit_region site.callee site.callerSlots (1 + site.callee.arms.size) site.args
+      site.dsts site.resultTypes site.continuationOps site.results i a found with
+    ⟨h0, rfl⟩ | ⟨j, b, hb, hij, rfl⟩ | ⟨hlast, rfl⟩
+  · -- dispatch arm
+    have eb := entry_bound_of_check site checked
+    subst h0
+    simp only [transferTargets, List.all_cons, List.all_nil, Bool.and_true, decide_eq_true_eq]
+    rw [psize]
+    exact succ_lt_add_two eb
+  · -- shifted callee arm
+    have hin := calleeIn j b hb
+    have hnoB := hno j b hb
+    rw [psize]
+    cases ht : b.transfer with
+    | jump dst args =>
+      simp only [shiftArm, shiftTransfer, ht, transferTargets] at hin ⊢
+      simp only [List.all_cons, List.all_nil, Bool.and_true, decide_eq_true_eq] at hin ⊢
+      exact succ_lt_add_two hin
+    | branch c yes ya no na =>
+      simp only [shiftArm, shiftTransfer, ht, transferTargets] at hin ⊢
+      simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true,
+        decide_eq_true_eq] at hin ⊢
+      exact ⟨succ_lt_add_two hin.1, succ_lt_add_two hin.2⟩
+    | select sel tgts fallback args =>
+      simp only [shiftArm, shiftTransfer, ht, transferTargets] at hin ⊢
+      simp only [List.all_append, List.all_cons, List.all_nil, Bool.and_true,
+        Bool.and_eq_true, decide_eq_true_eq, Array.toList_map, List.all_map] at hin ⊢
+      constructor
+      · rw [← List.all_map]
+        exact blocks_all_lt_of_all_lt_shift (base := 1) (m := site.callee.arms.size + 2)
+          hin.1 (by rw [Nat.add_comm]; exact Nat.le_succ _)
+      · exact succ_lt_add_two hin.2
+    | selectChecked sel tgts args => exact absurd ht (hnoB sel tgts args)
+    | ret vals =>
+      simp only [shiftArm, shiftTransfer, ht, transferTargets]
+      simp only [List.all_cons, List.all_nil, Bool.and_true, decide_eq_true_eq]
+      rw [Nat.add_comm]
+      exact Nat.lt_succ_self _
+  · -- landing arm
+    subst hlast
+    simp [transferTargets]
 
 end Revold.Theorems.InlineFunc
