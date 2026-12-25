@@ -2146,6 +2146,7 @@ public theorem dispatchStep (site : Site) (checked : site.check = true)
     ∃ bound,
       Fmir.step site.program.arms 0 (Relocate.embed callerEnv #[] calleeFrame) =
         .next (1 + site.callee.entry) (Relocate.embed callerEnv #[] bound) ∧
+      Smir.bindDsts calleeFrame (List.range site.args.length) vals = some bound ∧
       bound.env.size = site.callee.nVals := by
   obtain ⟨argsRoom, arity, entryOk, entryBound, dstRoom, unique, resultRoom,
     contFits, arms⟩ := checkedSite site checked
@@ -2219,7 +2220,7 @@ public theorem dispatchStep (site : Site) (checked : site.check = true)
     constructor
     · rfl
     · exact nodupRange)]
-  exact ⟨bound, rfl, by
+  exact ⟨bound, rfl, rfl, by
     have hsz := bindDsts_size calleeFrame (List.range site.args.length) vals bound hbound
     rw [hsz]
     exact frameSize⟩

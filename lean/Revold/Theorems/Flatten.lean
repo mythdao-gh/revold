@@ -77,7 +77,7 @@ private theorem step_agrees (blocks : Array Block) (pc : BlockId) (st : St)
         rw [ht] at free
         contradiction
 
-private theorem run_agrees (blocks : Array Block) (funcs : Array Func)
+public theorem run_agrees (blocks : Array Block) (funcs : Array Func)
     (checked : blocks.all (fun blk => callFree blk.term) = true)
     (ticks : Nat) (pc : BlockId) (st : St) :
     Fmir.run (blocks.map arm) ticks pc st = Smir.execBlock blocks funcs (2 * ticks) pc st := by
