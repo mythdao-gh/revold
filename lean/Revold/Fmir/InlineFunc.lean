@@ -111,6 +111,7 @@ parameter list must be duplicate-free before binding is proven. -/
   s.args.all (· < s.callerSlots) &&
   decide (s.args.length = s.paramTypes.length ∧ s.paramTypes.length ≤ s.callee.nVals) &&
   s.entryOk &&
+  decide (s.callee.entry < s.callee.arms.size) &&
   s.dsts.all (· < s.callerSlots) && decide (s.dsts.Nodup ∧ s.dsts.length = s.resultTypes.length) &&
   s.callee.arms.all (fun a =>
     (a.params.map Prod.fst).Nodup &&

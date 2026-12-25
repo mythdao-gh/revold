@@ -735,4 +735,64 @@ example : ¬ Fmir.Schedule.Accepts paddingProgram 3 [] zeroWord
     cases rest with
     | tick impossible _ => cases impossible
 
+/-- A checked call-free callee may contain a finite loop. Its execution
+needs more FMIR ticks than the number of arms in the spliced program. -/
+private def inlineLoopCallee : Smir.Func := {
+  nVals := 2
+  signature := { params := [], results := [] }
+  entry := 0
+  loopBounds := [(1, 4)]
+  blocks := #[
+    { params := [], body := #[.const32 4 0], term := .jmp 1 [0] },
+    { params := [(0, .i32)], body := #[.const32 1 1, .bin .sub 0 1 0],
+      term := .brIf 0 1 [0] 2 [] },
+    { params := [], body := #[], term := .ret [] }
+  ]
+}
+
+private def badEntryCallee : Smir.Func := {
+  nVals := 0
+  signature := { params := [], results := [] }
+  entry := 1
+  loopBounds := []
+  blocks := #[{ params := [], body := #[], term := .ret [] }]
+}
+
+private def badEntryCaller : Smir.Func := {
+  nVals := 0
+  signature := { params := [], results := [] }
+  entry := 0
+  loopBounds := []
+  blocks := #[
+    { params := [], body := #[], term := .call 1 [] [] 1 [] },
+    { params := [], body := #[], term := .ret [] }
+  ]
+}
+
+-- An absent entry arm must not be accepted: SMIR traps, while the splice
+-- would dispatch to its landing arm and return the caller's result.
+#guard Fmir.InlineFunc.lower #[badEntryCaller, badEntryCallee] 0 = none
+
+private def inlineLoopCaller : Smir.Func := {
+  nVals := 0
+  signature := { params := [], results := [] }
+  entry := 0
+  loopBounds := []
+  blocks := #[
+    { params := [], body := #[], term := .call 1 [] [] 1 [] },
+    { params := [], body := #[], term := .ret [] }
+  ]
+}
+
+-- Refutation of the former proposed `lower_exec` statement: no existential
+-- SMIR fuel can turn this FMIR timeout into a return. The correct theorem
+-- must quantify a callee tick budget; `arms.size + 1` is not one for loops.
+#guard match Fmir.InlineFunc.lower #[inlineLoopCaller, inlineLoopCallee] 0 with
+  | none => false
+  | some p =>
+    match Fmir.exec p (p.arms.size + 1) [] ByteArray.empty,
+      Smir.execFunc #[inlineLoopCaller, inlineLoopCallee] 0 30 [] ByteArray.empty with
+    | .timeout, .ret [] final => final.size == 0
+    | _, _ => false
+
 end Revold.Theorems.CompilerRegression
