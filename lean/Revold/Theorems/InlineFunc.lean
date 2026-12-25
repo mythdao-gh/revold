@@ -3654,4 +3654,64 @@ public theorem emit_targetsIn (site : Site) (checked : site.check = true)
     subst hlast
     simp [transferTargets]
 
+/-- The three structural invariants `splicedAgrees` needs of a spliced
+program, bundled: a checked site whose callee is well-formed produces a
+spliced program that is itself well-formed, so a spliced program can be fed
+to the splice again (dependency-order composition). -/
+public structure WellFormed (p : Fmir.Program) : Prop where
+  good : Good p
+  targetsIn : ∀ (i : Nat) (a : Fmir.Arm), p.arms[i]? = some a →
+    (transferTargets a.transfer).all (· < p.arms.size) = true
+  noChecked : NoChecked p
+
+/-- A checked site over a well-formed callee yields a well-formed splice. -/
+public theorem emit_wellFormed (site : Site) (checked : site.check = true)
+    (calleeWf : WellFormed site.callee) :
+    WellFormed site.program := by
+  have good := (good_of_check site checked).1
+  have tgt := (good_of_check site checked).2
+  exact ⟨emit_good site checked,
+    emit_targetsIn site checked calleeWf.noChecked (fun j b hb =>
+      calleeWf.targetsIn j b hb),
+    emit_noChecked site calleeWf.noChecked⟩
+
+/-- A `FromSmir`-lowered callee is well-formed whenever its cells are checked:
+this gives the base case for nested splicing. -/
+public theorem lower_wellFormed (site : Site) (checked : site.check = true)
+    (calleeFunc : Func) (lowered : Fmir.FromSmir.lower calleeFunc = some site.callee) :
+    WellFormed site.callee := by
+  have good := (good_of_check site checked).1
+  have tgt := (good_of_check site checked).2
+  have noChk := lower_noChecked calleeFunc site.callee lowered
+  exact ⟨good, tgt, by
+    intro i a found sel tgts sargs
+    exact noChk i a found sel tgts sargs⟩
+
+/-- A `WellFormed` spliced program can be used as the callee of a further
+splice: `splicedAgrees`' structural hypotheses all follow from `WellFormed`. -/
+public theorem spliced_agrees_of_wf (before after : Array Value) (p : Fmir.Program)
+    (eargs dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
+    (wf : WellFormed p) (callee : St) (size : callee.env.size = p.nVals)
+    (dstRoom : dsts.all (· < before.size) = true)
+    (unique : dsts.Nodup) (arity : dsts.length = types.length)
+    (contFits : Smir.Relocate.fits before.size cont = true)
+    (resultRoom : results.all (· < before.size) = true)
+    (k : Nat) (bid : BlockId) (hbound : bid < p.arms.size) :
+    (match Fmir.run p.arms k bid callee with
+     | .timeout =>
+       Fmir.run (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
+           k (1 + bid) (Relocate.embed before after callee) = .timeout
+     | .trap t =>
+       Fmir.run (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
+           k (1 + bid) (Relocate.embed before after callee) = .trap t
+     | .ret vals mem =>
+       Fmir.run (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
+           (k + 1) (1 + bid) (Relocate.embed before after callee) =
+         portRet before dsts types cont results vals mem
+     | .ok _ => True) := by
+  have noChecked' := wf.noChecked
+  unfold NoChecked at noChecked'
+  exact splicedAgrees before after p eargs dsts types cont results wf.good callee size dstRoom
+    unique arity contFits resultRoom wf.targetsIn noChecked' k bid hbound
+
 end Revold.Theorems.InlineFunc
