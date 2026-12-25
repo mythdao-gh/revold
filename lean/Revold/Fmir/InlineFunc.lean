@@ -113,6 +113,8 @@ parameter list must be duplicate-free before binding is proven. -/
   s.entryOk &&
   decide (s.callee.entry < s.callee.arms.size) &&
   s.dsts.all (· < s.callerSlots) && decide (s.dsts.Nodup ∧ s.dsts.length = s.resultTypes.length) &&
+  s.results.all (· < s.callerSlots) &&
+  Smir.Relocate.fits s.callerSlots s.continuationOps &&
   s.callee.arms.all (fun a =>
     (a.params.map Prod.fst).Nodup &&
     (a.params.map Prod.fst).all (· < s.callee.nVals) &&

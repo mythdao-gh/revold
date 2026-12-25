@@ -773,6 +773,31 @@ private def badEntryCaller : Smir.Func := {
 -- would dispatch to its landing arm and return the caller's result.
 #guard Fmir.InlineFunc.lower #[badEntryCaller, badEntryCallee] 0 = none
 
+-- A continuation operand outside the caller frame must be refused: SMIR
+-- defaults that read to zero in the caller-sized env, while the splice's
+-- landing arm reads it in the combined frame and would return a callee
+-- private value instead.
+private def oobRetCallee : Smir.Func := {
+  nVals := 1
+  signature := { params := [], results := [.i32] }
+  entry := 0
+  loopBounds := []
+  blocks := #[{ params := [], body := #[.const32 42 0], term := .ret [0] }]
+}
+
+private def oobRetCaller : Smir.Func := {
+  nVals := 1
+  signature := { params := [], results := [.i32] }
+  entry := 0
+  loopBounds := []
+  blocks := #[
+    { params := [], body := #[], term := .call 1 [] [0] 1 [] },
+    { params := [], body := #[], term := .ret [1] }
+  ]
+}
+
+#guard Fmir.InlineFunc.lower #[oobRetCaller, oobRetCallee] 0 = none
+
 private def inlineLoopCaller : Smir.Func := {
   nVals := 0
   signature := { params := [], results := [] }

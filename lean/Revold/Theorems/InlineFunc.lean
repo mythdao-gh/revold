@@ -2068,7 +2068,7 @@ public theorem good_of_check (site : Fmir.InlineFunc.Site) (checked : site.check
         (transferTargets a.transfer).all (· < site.callee.arms.size) = true) := by
   unfold Fmir.InlineFunc.Site.check at checked
   simp only [Bool.and_eq_true, decide_eq_true_eq] at checked
-  obtain ⟨⟨⟨⟨argsRoom, arity⟩, entryOk⟩, dstRoom, unique⟩, arms⟩ := checked
+  have arms := checked.2
   have hall : ∀ (i : Nat) (a : Fmir.Arm), site.callee.arms[i]? = some a →
       (a.params.map Prod.fst).Nodup ∧
       (a.params.map Prod.fst).all (· < site.callee.nVals) ∧
