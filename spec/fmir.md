@@ -87,8 +87,10 @@ callee works under a supplied `BoundedPipeline.Budget` instead
 (`lower_exec_of_bounded`, `lower_equiv_of_bounded`), via `spliced_noTimeout`.
 A spliced program is itself a well-formed callee (`emit_good`, `emit_noChecked`,
 `emit_targetsIn`, bundled as `WellFormed` with `emit_wellFormed` /
-`lower_wellFormed` and `spliced_agrees_of_wf`). Dependency-order multi-call
-splicing is still open.
+`lower_wellFormed` and `spliced_agrees_of_wf`), and `splicedAgrees` handles
+pre-resolved `selectChecked` callee edges (`selectCheckedCase`,
+`checked_lookup_shift`, `checked_target_lt`) with the same trap and shifted
+destination. Dependency-order multi-call splicing is still open.
 
 `Site.check` requires every slot a callee names — parameters, instruction
 operands, and *transfer* operands — to lie inside the callee's own frame. This
