@@ -108,11 +108,15 @@ runtime argument type mismatch (SMIR's `execCall` guard vs FMIR's dispatch
 recognizer accepts any caller whose block 0 is an empty-bodied direct call to a
 call-free callee and whose continuation block (whatever its id) has no
 parameters and returns. Prefix stability is established for SMIR execution: an appended trailing frame
-of slots is never read or written by a body whose slots all lie below the
-frame size (`stepInstr_append`, `runInstrs_append`, `bindArgs_append`,
-`bindParams_append`, under the block slot bound `Relocate.SlotsBelow`). This is
-what lets an inner splice's larger frame discharge an outer composition's
-callee simulation. The recognizer also refuses unresolved call graphs: any inspected site has a
+of slots is never read or written by a call-free function whose slots all lie
+below its frame size. `Relocate.SlotsBelow` bounds every slot of every block
+(body, parameters, terminator), and `PrefixStable.execBlock_append` proves
+`execBlock … ⟨st.env ++ after, mem⟩ = appendRes after (execBlock … ⟨st.env, mem⟩)`
+by mutual induction on fuel over `execBlock` and `execTerm`. Supporting
+lemmas: `stepInstr_append`, `runInstrs_append`, `bindArgs_append`,
+`bindParams_append`. This is what lets an inner splice's larger frame (which is
+a prefix plus an appended callee frame) discharge an outer composition's callee
+simulation. The recognizer also refuses unresolved call graphs: any inspected site has a
 call-free callee (`inspect_callee_callFree`, `lower_callee_callFree`, via
 `FromSmir.lower_callFree`), so a nested call graph is rejected rather than
 spliced. Dependency-order multi-call splicing (the module-level pass) is still
