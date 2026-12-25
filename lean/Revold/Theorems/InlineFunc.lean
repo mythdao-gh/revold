@@ -6,6 +6,7 @@ public import Revold.Theorems.Func
 public import Revold.Theorems.TargetFuel
 public import Revold.Theorems.Flatten
 public import Revold.Theorems.InlineLeaf
+public import Revold.Theorems.AcyclicFuel
 
 set_option autoImplicit false
 
@@ -2588,6 +2589,125 @@ public theorem lower_exec_of_lower (funcs : Array Func) (fid : FuncId)
     k args mem (fit caller hcaller)
     (by rwa [← hslots])
     typed' fin'
+  rwa [prog] at h
+
+public theorem entryEnv_mkFrame (f : Func) (vals : List Value) (mem : ByteArray)
+    (room : vals.length ≤ f.nVals) :
+    Func.entryEnv f vals = (Smir.mkFrame f vals.toArray mem).env := by
+  unfold Func.entryEnv Smir.mkFrame
+  have bang : ∀ (i : Nat), i < vals.length → vals[i]! = vals.toArray[i]! := by
+    intro i hi
+    have h1 : i < vals.toArray.size := by simpa using hi
+    rw [getElem!_pos vals i hi, getElem!_pos vals.toArray i h1]
+    simp [List.getElem_toArray]
+  have total : ∀ (idxs : List Nat) (base : Array Value) (bsz : base.size = f.nVals)
+      (hmem : ∀ i ∈ idxs, i < vals.length),
+      idxs.foldl (fun e i => e.set! i vals[i]!) base =
+      idxs.foldl (fun e i => e.setIfInBounds i vals.toArray[i]!) base := by
+    intro idxs
+    induction idxs with
+    | nil => intro base _ _; rfl
+    | cons i rest ih =>
+      intro base bsz hmem
+      simp only [List.foldl_cons]
+      have hlt : i < vals.length := hmem i List.mem_cons_self
+      have inside : i < base.size := by rw [bsz]; exact Nat.lt_of_lt_of_le hlt room
+      have hv : vals[i]! = vals.toArray[i]! := bang i hlt
+      have stepEq : base.set! i vals[i]! = base.setIfInBounds i vals.toArray[i]! := by
+        simp only [Array.set!_eq_setIfInBounds, Array.setIfInBounds, inside, dite_true, hv]
+      rw [stepEq]
+      exact ih _ (by simp [Array.size_setIfInBounds, bsz])
+        (fun j hj => hmem j (List.mem_cons_of_mem _ hj))
+  have sz : ((List.replicate f.nVals (.i32 0) : List Value).toArray).size = f.nVals := by simp
+  exact total (List.range vals.length) _ sz
+    (fun i hi => List.mem_range.mp hi)
+
+private theorem infer_even {f : Func} {fuel : Nat} (h : AcyclicFuel.infer f = some fuel) :
+    2 * (fuel / 2) = fuel := by
+  unfold AcyclicFuel.infer AcyclicFuel.check at h
+  split at h
+  · cases h
+    omega
+  · contradiction
+
+public theorem lower_inspect (funcs : Array Func) (fid : FuncId) (p : Fmir.Program)
+    (lowered : Fmir.InlineFunc.lower funcs fid = some p) :
+    ∃ site : Site, Fmir.InlineFunc.inspect funcs fid = some site ∧
+      site.check = true ∧ site.program = p := by
+  unfold Fmir.InlineFunc.lower at lowered
+  cases hi : Fmir.InlineFunc.inspect funcs fid with
+  | none => simp only [hi, bind, Option.bind] at lowered; contradiction
+  | some site =>
+    simp only [hi, bind, Option.bind] at lowered
+    split at lowered
+    · next checked =>
+      cases lowered
+      exact ⟨site, rfl, checked, rfl⟩
+    · contradiction
+
+public theorem lower_exec_of_acyclic (funcs : Array Func) (fid : FuncId)
+    (site : Site) (p : Fmir.Program)
+    (hi : Fmir.InlineFunc.inspect funcs fid = some site)
+    (checked : site.check = true)
+    (prog : site.program = p)
+    (budget : Nat)
+    (certified : ∀ (target : FuncId) (calleeFunc : Func), funcs[target]? = some calleeFunc →
+      Fmir.FromSmir.lower calleeFunc = some site.callee →
+        AcyclicFuel.infer calleeFunc = some budget)
+    (args : List Value) (mem : ByteArray)
+    (fit : ∀ caller, funcs[fid]? = some caller → args.length ≤ caller.nVals)
+    (typed : ∀ caller : Func, funcs[fid]? = some caller →
+      (site.args.map (fun id => (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).map
+        Value.ty = site.paramTypes) :
+    ∃ fuel, Fmir.exec p (budget / 2 + 2) args mem =
+      Smir.execFunc funcs fid fuel args mem := by
+  obtain ⟨caller, calleeFunc, callee, target, entry, cont, results,
+    hcaller, hcal, hlowered, hsiteCal, hentry, hblocks, hb0, hb1,
+    heparams, hebody, hcparams, hcall, hcont, hparams, hresults,
+    hcontOps, hres, hslots⟩ := inspect_full funcs fid site hi
+  obtain ⟨argsRoom, arity, entryOk, entryBound, dstRoom, unique, resultRoom,
+    contFits, arms⟩ := checkedSite site checked
+  have hl : Fmir.FromSmir.lower calleeFunc = some site.callee := by
+    rwa [← hsiteCal] at hlowered
+  have inferred := certified target calleeFunc hcal hl
+  have even : 2 * (budget / 2) = budget := by
+    unfold AcyclicFuel.infer AcyclicFuel.check at inferred
+    split at inferred
+    · cases inferred; omega
+    · contradiction
+  -- finishes holds at k = budget / 2
+  have finishes : Fmir.run site.callee.arms (budget / 2) site.callee.entry
+      (Smir.mkFrame calleeFunc
+        (site.args.map (fun id =>
+          (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).toArray mem) ≠ .timeout := by
+    rw [calleeAgrees funcs calleeFunc site.callee hl]
+    have nvals : site.callee.nVals = calleeFunc.nVals := (lower_shape calleeFunc site.callee hl).2.1
+    have entryEq : site.callee.entry = calleeFunc.entry := (lower_shape calleeFunc site.callee hl).1
+    rw [entryEq]
+    have room : (site.args.map (fun id =>
+        (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).length ≤ calleeFunc.nVals := by
+      rw [List.length_map]
+      have h := arity.2
+      rw [← arity.1] at h
+      rw [nvals] at h
+      exact h
+    have sound := AcyclicFuel.infer_sound inferred funcs target hcal
+      (site.args.map (fun id => (Func.entryEnv caller args)[id]?.getD (Value.i32 0))) mem budget (Nat.le_refl _)
+    rw [Func.execFunc_entry funcs target calleeFunc budget _ mem hcal] at sound
+    have envEq := entryEnv_mkFrame calleeFunc
+      (site.args.map (fun id => (Func.entryEnv caller args)[id]?.getD (Value.i32 0))) mem room
+    rw [envEq] at sound
+    rw [even]
+    exact sound
+  have typed' := typed caller hcaller
+  have h := lower_exec funcs fid site checked caller hcaller calleeFunc target hcal
+    hl hparams hresults hslots
+    entry cont 1 hb0 hb1 hcall (by rw [hres]; exact hcont)
+    ⟨hentry, hblocks, heparams, hebody, hcparams⟩
+    (by rw [hcontOps])
+    (budget / 2) args mem (fit caller hcaller)
+    (by rwa [← hslots])
+    typed' finishes
   rwa [prog] at h
 
 end Revold.Theorems.InlineFunc

@@ -560,10 +560,9 @@ private def paddingProgram : Fmir.Program :=
     a == zeroWord && b == zeroWord && c == zeroWord
   | _ => false
 
--- The call-free callee splicing pass is NOT certified yet: its
--- execution-preservation theorem is open (see spec/fmir.md). These checks
--- pin down that the design is not obviously wrong, so the remaining work is
--- a proof obligation rather than a broken transformation. The callee has real
+-- Call-free callee splicing is certified by InlineFunc.lower_exec (at a
+-- caller-supplied callee tick budget). These checks exercise the actual
+-- recognizer/checker path against the SMIR executor. The callee has real
 -- control flow (a `brIf` on its parameter), so the relocated arms must reach
 -- the right block on each path.
 private def calleeBranch : Smir.Func :=
@@ -808,6 +807,23 @@ private def inlineLoopCaller : Smir.Func := {
     { params := [], body := #[], term := .ret [] }
   ]
 }
+
+-- The unconditional acyclic path: `AcyclicFuel.infer` on the callee supplies
+-- the tick budget `k = budget / 2`, discharging `lower_exec`'s `finishes`
+-- side condition. The spliced dispatcher then agrees with SMIR at
+-- `budget / 2 + 2` FMIR ticks against `2 * (budget / 2 + 2)` SMIR fuel.
+private def acyclicBudgetProbe (arg : Smir.Value) : Bool :=
+  match Fmir.InlineFunc.lower #[callerOfLeaf, calleeBranch] 0,
+    Revold.Theorems.AcyclicFuel.infer calleeBranch with
+  | some p, some budget =>
+    let k := budget / 2
+    reprStr (Smir.execFunc #[callerOfLeaf, calleeBranch] 0 (2 * (k + 2)) [arg] ByteArray.empty) ==
+      reprStr (Fmir.exec p (k + 2) [arg] ByteArray.empty)
+  | _, _ => false
+
+#guard acyclicBudgetProbe (.i32 5)
+#guard acyclicBudgetProbe (.i32 0)
+#guard Revold.Theorems.AcyclicFuel.infer calleeBranch = some 4
 
 -- Refutation of the former proposed `lower_exec` statement: no existential
 -- SMIR fuel can turn this FMIR timeout into a return. The correct theorem

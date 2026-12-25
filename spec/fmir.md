@@ -71,8 +71,13 @@ and whole blocks, and `Fmir.InlineFunc.emit` places the relocated callee arms
 between a dispatch arm and a landing arm; every callee return becomes a jump
 to the landing arm. `armAt`, `emit_entry`, and `emit_landing` prove that
 layout, and `Relocate.bindArgsFrame` proves relocated argument binding stays
-inside the private frame. The execution-preservation theorem is still open, so
-`InlineFunc.lower` is deliberately not presented as certified.
+inside the private frame. `InlineFunc.lower_exec` is the execution-preservation
+theorem for one checked call site: at a caller-supplied callee tick budget `k`
+(on which the callee settles), the spliced dispatcher runs in `k + 2` FMIR ticks
+and agrees with SMIR's `execCall` at `2 * (k + 2)` fuel. `lower_exec_of_lower`
+extracts every structural hypothesis of `lower_exec` from the actual recognizer
+output, leaving only the two semantic side conditions (argument types and
+callee settlement). Dependency-order multi-call splicing is still open.
 
 `Site.check` requires every slot a callee names — parameters, instruction
 operands, and *transfer* operands — to lie inside the callee's own frame. This
