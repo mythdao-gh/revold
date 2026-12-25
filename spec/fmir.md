@@ -97,7 +97,10 @@ carries only what the proof needs (entry at block 0, empty call body, empty
 continuation params), not a two-block caller. Correspondingly the recognizer
 accepts any caller whose block 0 is an empty-bodied direct call to a call-free
 callee and whose continuation block (whatever its id) has no parameters and
-returns. Dependency-order multi-call splicing (the module-level pass) is still
+returns. The recognizer also refuses unresolved call graphs: any inspected site has a
+call-free callee (`inspect_callee_callFree`, `lower_callee_callFree`, via
+`FromSmir.lower_callFree`), so a nested call graph is rejected rather than
+spliced. Dependency-order multi-call splicing (the module-level pass) is still
 open.
 
 `Site.check` requires every slot a callee names — parameters, instruction
