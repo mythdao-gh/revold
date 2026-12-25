@@ -79,7 +79,10 @@ extracts every structural hypothesis of `lower_exec` from the actual recognizer
 output, leaving only the two semantic side conditions (argument types and
 callee settlement). When the callee is certified acyclic by `AcyclicFuel.infer`,
 `lower_exec_of_acyclic` discharges the settlement condition outright, with the
-budget given by the inferred fuel (`budget / 2 + 2` FMIR ticks). Dependency-order
+budget given by the inferred fuel (`budget / 2 + 2` FMIR ticks). Both directions
+of preservation (`∃ ticks, Fmir.exec ... = res` iff `∃ fuel, Smir.execFunc ... = res`
+for a finished result) are proven in `lower_equiv_of_acyclic`, whose settlement
+and fuel bounds are discharged by the same acyclic certificates. Dependency-order
 multi-call splicing is still open.
 
 `Site.check` requires every slot a callee names — parameters, instruction
