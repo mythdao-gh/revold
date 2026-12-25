@@ -126,28 +126,33 @@ parameter list must be duplicate-free before binding is proven. -/
   emit s.callee s.callerSlots s.callerSlots (1 + s.callee.arms.size) s.args
     s.dsts s.resultTypes s.continuationOps s.results
 
-/-- Recognize the source shape from the actual SMIR module. The caller must be
-entry 0 with exactly two blocks: a call block and a return continuation. The
-callee must be call-free, which `FromSmir.lower` certifies. Array lookups keep
-this recognizer non-dependent, so its inversion is straightforward. -/
+/-- Recognize the source shape from the actual SMIR module. The caller must
+enter at block 0, whose block is an empty-bodied direct call to a call-free
+callee (certified by `FromSmir.lower`), returning through the call's
+continuation block, which is an empty-param return block. The caller may have
+any number of blocks and the continuation may be any block id. Array lookups
+keep this recognizer non-dependent, so its inversion is straightforward. -/
 @[expose] public def inspect (funcs : Array Func) (fid : FuncId) : Option Site := do
   let caller ← funcs[fid]?
   if caller.entry ≠ 0 then none
-  else if caller.blocks.size ≠ 2 then none
   else
     let entry ← caller.blocks[0]?
-    let cont ← caller.blocks[1]?
-    if entry.params ≠ [] ∨ entry.body ≠ #[] ∨ cont.params ≠ [] then none
+    if entry.params ≠ [] ∨ entry.body ≠ #[] then none
     else
       match entry.term with
-      | .call target args dsts 1 [] =>
-        match cont.term with
-        | .ret results =>
-          let calleeFunc ← funcs[target]?
-          let callee ← FromSmir.lower calleeFunc
-          return ⟨caller.nVals, callee, args, calleeFunc.signature.params, dsts,
-            calleeFunc.signature.results, cont.body, results⟩
-        | _ => none
+      | .call target args dsts contId contArgs =>
+        if contArgs ≠ [] then none
+        else
+          let cont ← caller.blocks[contId]?
+          if cont.params ≠ [] then none
+          else
+            match cont.term with
+            | .ret results =>
+              let calleeFunc ← funcs[target]?
+              let callee ← FromSmir.lower calleeFunc
+              return ⟨caller.nVals, callee, args, calleeFunc.signature.params, dsts,
+                calleeFunc.signature.results, cont.body, results⟩
+            | _ => none
       | _ => none
 
 @[expose] public def lower (funcs : Array Func) (fid : FuncId) : Option Program := do

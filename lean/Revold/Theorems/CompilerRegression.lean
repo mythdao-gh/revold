@@ -797,6 +797,34 @@ private def oobRetCaller : Smir.Func := {
 
 #guard Fmir.InlineFunc.lower #[oobRetCaller, oobRetCallee] 0 = none
 
+-- The recognizer now accepts callers with more than two blocks and a
+-- continuation other than block 1, provided the call block is block 0 and the
+-- continuation returns.
+private def callViaCont2Caller : Smir.Func := {
+  nVals := 0
+  signature := { params := [], results := [] }
+  entry := 0
+  loopBounds := []
+  blocks := #[
+    { params := [], body := #[], term := .call 1 [] [] 2 [] },
+    { params := [], body := #[], term := .ret [] },
+    { params := [], body := #[], term := .ret [] }
+  ]
+}
+
+-- A caller whose call block is not block 0 is still refused.
+private def callFromBlock1Caller : Smir.Func := {
+  nVals := 0
+  signature := { params := [], results := [] }
+  entry := 0
+  loopBounds := []
+  blocks := #[
+    { params := [], body := #[], term := .ret [] },
+    { params := [], body := #[], term := .call 1 [] [] 2 [] },
+    { params := [], body := #[], term := .ret [] }
+  ]
+}
+
 private def inlineLoopCaller : Smir.Func := {
   nVals := 0
   signature := { params := [], results := [] }
@@ -807,6 +835,9 @@ private def inlineLoopCaller : Smir.Func := {
     { params := [], body := #[], term := .ret [] }
   ]
 }
+
+#guard (Fmir.InlineFunc.lower #[callViaCont2Caller, inlineLoopCallee] 0).isSome
+#guard Fmir.InlineFunc.lower #[callFromBlock1Caller, inlineLoopCallee] 0 = none
 
 -- The unconditional acyclic path: `AcyclicFuel.infer` on the callee supplies
 -- the tick budget `k = budget / 2`, discharging `lower_exec`'s `finishes`

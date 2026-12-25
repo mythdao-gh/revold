@@ -2148,17 +2148,20 @@ public theorem inspect_inv (funcs : Array Func) (fid : FuncId) (site : Fmir.Inli
   split at hi
   · contradiction
   · next hentryNe =>
+    obtain ⟨entry, entryEq, hi⟩ := bind_some_eq _ _ _ hi
     split at hi
     · contradiction
-    · obtain ⟨entry, entryEq, hi⟩ := bind_some_eq _ _ _ hi
-      obtain ⟨cont, contEq, hi⟩ := bind_some_eq _ _ _ hi
-      split at hi
-      · contradiction
-      · cases ht : entry.term with
-        | call target args dsts contId contArgs =>
-          simp only [ht] at hi
+    · next hguard =>
+      cases ht : entry.term with
+      | call target args dsts contId contArgs =>
+        simp only [ht] at hi
+        split at hi
+        · contradiction
+        · next hargs =>
+          obtain ⟨cont, contEq, hi⟩ := bind_some_eq _ _ _ hi
           split at hi
-          · next hcontId hcontArgs =>
+          · contradiction
+          · next hcparams =>
             cases hr : cont.term with
             | ret results =>
               simp only [hr] at hi
@@ -2177,31 +2180,31 @@ public theorem inspect_inv (funcs : Array Func) (fid : FuncId) (site : Fmir.Inli
             | call f fnArgs dsts cont contArgs => simp only [hr] at hi; contradiction
             | callIndirect expected table selector fnArgs dsts cont contArgs =>
               simp only [hr] at hi; contradiction
-          · contradiction
-        | jmp dst args => simp only [ht] at hi; contradiction
-        | brIf cond bid args elseBid elseArgs => simp only [ht] at hi; contradiction
-        | switch scrut targets default args => simp only [ht] at hi; contradiction
-        | callIndirect expected table selector fnArgs dsts cont contArgs =>
-          simp only [ht] at hi; contradiction
-        | ret vals => simp only [ht] at hi; contradiction
+      | jmp dst args => simp only [ht] at hi; contradiction
+      | brIf cond bid args elseBid elseArgs => simp only [ht] at hi; contradiction
+      | switch scrut targets default args => simp only [ht] at hi; contradiction
+      | callIndirect expected table selector fnArgs dsts cont contArgs =>
+        simp only [ht] at hi; contradiction
+      | ret vals => simp only [ht] at hi; contradiction
 
 
-/-- A successful inspection exposes the caller's exact two-block shape and the
-callee target. -/
+/-- A successful inspection exposes the caller's call-block / continuation shape
+and the callee target. The caller may have any number of blocks and the
+continuation may be any block id. -/
 public theorem inspect_full (funcs : Array Func) (fid : FuncId) (site : Fmir.InlineFunc.Site)
     (hi : Fmir.InlineFunc.inspect funcs fid = some site) :
     ∃ (caller : Smir.Func) (calleeFunc : Smir.Func) (callee : Fmir.Program)
-      (target : FuncId) (entry cont : Smir.Block) (results : List ValId),
+      (target : FuncId) (entry cont : Smir.Block) (contId : BlockId)
+      (results : List ValId),
       funcs[fid]? = some caller ∧
       funcs[target]? = some calleeFunc ∧
       Fmir.FromSmir.lower calleeFunc = some callee ∧
       site.callee = callee ∧
       caller.entry = 0 ∧
-      caller.blocks.size = 2 ∧
       caller.blocks[0]? = some entry ∧
-      caller.blocks[1]? = some cont ∧
+      caller.blocks[contId]? = some cont ∧
       entry.params = [] ∧ entry.body = #[] ∧ cont.params = [] ∧
-      entry.term = .call target site.args site.dsts 1 [] ∧
+      entry.term = .call target site.args site.dsts contId [] ∧
       cont.term = .ret results ∧
       site.paramTypes = calleeFunc.signature.params ∧
       site.resultTypes = calleeFunc.signature.results ∧
@@ -2213,19 +2216,20 @@ public theorem inspect_full (funcs : Array Func) (fid : FuncId) (site : Fmir.Inl
   split at hi
   · contradiction
   · next hentryNe =>
+    obtain ⟨entry, entryEq, hi⟩ := bind_some_eq _ _ _ hi
     split at hi
     · contradiction
-    · next hblocksNe =>
-      obtain ⟨entry, entryEq, hi⟩ := bind_some_eq _ _ _ hi
-      obtain ⟨cont, contEq, hi⟩ := bind_some_eq _ _ _ hi
-      split at hi
-      · contradiction
-      · next hguard =>
-        cases ht : entry.term with
-        | call target args dsts contId contArgs =>
-          simp only [ht] at hi
+    · next hguard =>
+      cases ht : entry.term with
+      | call target args dsts contId contArgs =>
+        simp only [ht] at hi
+        split at hi
+        · contradiction
+        · next hcontArgs =>
+          obtain ⟨cont, contEq, hi⟩ := bind_some_eq _ _ _ hi
           split at hi
-          · next hcontArgs =>
+          · contradiction
+          · next hcparams =>
             cases hr : cont.term with
             | ret results =>
               simp only [hr] at hi
@@ -2237,10 +2241,6 @@ public theorem inspect_full (funcs : Array Func) (fid : FuncId) (site : Fmir.Inl
                 cases h : caller.entry with
                 | zero => rfl
                 | succ n => exact False.elim (hentryNe (by simp [h] : caller.entry ≠ 0))
-              have hblocks : caller.blocks.size = 2 := by
-                by_cases h : caller.blocks.size = 2
-                · exact h
-                · exact False.elim (hblocksNe h)
               have heparams : entry.params = [] := by
                 by_cases h : entry.params = []
                 · exact h
@@ -2248,33 +2248,31 @@ public theorem inspect_full (funcs : Array Func) (fid : FuncId) (site : Fmir.Inl
               have hebody : entry.body = #[] := by
                 by_cases h : entry.body = #[]
                 · exact h
-                · exact False.elim (hguard (Or.inr (Or.inl h)))
-              have hcparams : cont.params = [] := by
+                · exact False.elim (hguard (Or.inr h))
+              have hcparams' : cont.params = [] := by
                 by_cases h : cont.params = []
                 · exact h
-                · exact False.elim (hguard (Or.inr (Or.inr h)))
-              injection hcontArgs with htarg hargs hdsts hcid hcargs
-              subst htarg
-              subst hargs
-              subst hdsts
-              subst hcid
+                · exact False.elim (hcparams h)
+              have hcargs : contArgs = [] := by
+                by_cases h : contArgs = []
+                · exact h
+                · exact False.elim (hcontArgs h)
               subst hcargs
-              exact ⟨caller, calleeFunc, callee, target, entry, cont, results,
-                callerEq, calleeFuncEq, calleeEq, rfl, hentry, hblocks, entryEq, contEq,
-                heparams, hebody, hcparams, ht, hr, rfl, rfl, rfl, rfl, rfl⟩
+              exact ⟨caller, calleeFunc, callee, target, entry, cont, contId, results,
+                callerEq, calleeFuncEq, calleeEq, rfl, hentry, entryEq, contEq,
+                heparams, hebody, hcparams', ht, hr, rfl, rfl, rfl, rfl, rfl⟩
             | jmp dst args => simp only [hr] at hi; contradiction
             | brIf cond bid args elseBid elseArgs => simp only [hr] at hi; contradiction
             | switch scrut targets default args => simp only [hr] at hi; contradiction
             | call f fnArgs dsts cont contArgs => simp only [hr] at hi; contradiction
             | callIndirect expected table selector fnArgs dsts cont contArgs =>
               simp only [hr] at hi; contradiction
-          · contradiction
-        | jmp dst args => simp only [ht] at hi; contradiction
-        | brIf cond bid args elseBid elseArgs => simp only [ht] at hi; contradiction
-        | switch scrut targets default args => simp only [ht] at hi; contradiction
-        | callIndirect expected table selector fnArgs dsts cont contArgs =>
-          simp only [ht] at hi; contradiction
-        | ret vals => simp only [ht] at hi; contradiction
+      | jmp dst args => simp only [ht] at hi; contradiction
+      | brIf cond bid args elseBid elseArgs => simp only [ht] at hi; contradiction
+      | switch scrut targets default args => simp only [ht] at hi; contradiction
+      | callIndirect expected table selector fnArgs dsts cont contArgs =>
+        simp only [ht] at hi; contradiction
+      | ret vals => simp only [ht] at hi; contradiction
 
 
 /-- A checked site yields a `Good` callee and in-range transfer targets. -/
@@ -2810,10 +2808,10 @@ public theorem lower_exec_of_lower (funcs : Array Func) (fid : FuncId)
     Fmir.exec p (k + 2) args mem =
       Smir.execFunc funcs fid (2 * k + 2) args mem := by
   -- structural shape from the recognizer
-  obtain ⟨caller, calleeFunc, callee, target, entry, cont, results,
-    hcaller, hcal, hlowered, hsiteCal, hentry, hblocks, hb0, hb1,
-    heparams, hebody, hcparams, hcall, hcont, hparams, hresults,
-    hcontOps, hres, hslots⟩ := inspect_full funcs fid site hi
+  obtain ⟨caller, calleeFunc, callee, target, entry, cont, contId, results,
+    hcaller, hcal, hlowered, hsiteCal, hentry, hb0, hcont'eq, heparams, hebody, hcparams,
+    hcall, hcont, hparams, hresults, hcontOps, hres, hslots⟩ :=
+    inspect_full funcs fid site hi
   -- checker facts
   obtain ⟨argsRoom, arity, entryOk, entryBound, dstRoom, unique, resultRoom,
     contFits, arms⟩ := checkedSite site checked
@@ -2822,7 +2820,7 @@ public theorem lower_exec_of_lower (funcs : Array Func) (fid : FuncId)
   have fin' := finishes caller calleeFunc hcaller
   have h := lower_exec funcs fid site checked caller hcaller calleeFunc target hcal
     (by rwa [← hsiteCal] at hlowered) hparams hresults hslots
-    entry cont 1 hb0 hb1 hcall (by rw [hres]; exact hcont)
+    entry cont contId hb0 hcont'eq hcall (by rw [hres]; exact hcont)
     ⟨hentry, hebody, hcparams⟩
     (by rw [hcontOps])
     k args mem (fit caller hcaller)
@@ -2900,10 +2898,10 @@ public theorem lower_exec_of_acyclic (funcs : Array Func) (fid : FuncId)
         Value.ty = site.paramTypes) :
     Fmir.exec p (budget / 2 + 2) args mem =
       Smir.execFunc funcs fid (2 * (budget / 2) + 2) args mem := by
-  obtain ⟨caller, calleeFunc, callee, target, entry, cont, results,
-    hcaller, hcal, hlowered, hsiteCal, hentry, hblocks, hb0, hb1,
-    heparams, hebody, hcparams, hcall, hcont, hparams, hresults,
-    hcontOps, hres, hslots⟩ := inspect_full funcs fid site hi
+  obtain ⟨caller, calleeFunc, callee, target, entry, cont, contId, results,
+    hcaller, hcal, hlowered, hsiteCal, hentry, hb0, hcont'eq, heparams, hebody, hcparams,
+    hcall, hcont, hparams, hresults, hcontOps, hres, hslots⟩ :=
+    inspect_full funcs fid site hi
   obtain ⟨argsRoom, arity, entryOk, entryBound, dstRoom, unique, resultRoom,
     contFits, arms⟩ := checkedSite site checked
   have hl : Fmir.FromSmir.lower calleeFunc = some site.callee := by
@@ -2941,7 +2939,7 @@ public theorem lower_exec_of_acyclic (funcs : Array Func) (fid : FuncId)
   have typed' := typed caller hcaller
   have h := lower_exec funcs fid site checked caller hcaller calleeFunc target hcal
     hl hparams hresults hslots
-    entry cont 1 hb0 hb1 hcall (by rw [hres]; exact hcont)
+    entry cont contId hb0 hcont'eq hcall (by rw [hres]; exact hcont)
     ⟨hentry, hebody, hcparams⟩
     (by rw [hcontOps])
     (budget / 2) args mem (fit caller hcaller)
@@ -3132,10 +3130,10 @@ public theorem lower_equiv_of_acyclic (funcs : Array Func) (fid : FuncId)
     (res : Res) (finished : res ≠ .timeout) :
     (∃ ticks, Fmir.exec p ticks args mem = res) ↔
       (∃ fuel, Smir.execFunc funcs fid fuel args mem = res) := by
-  obtain ⟨caller, calleeFunc, callee, target, entry, cont, results,
-    hcaller, hcal, hlowered, hsiteCal, hentry, hblocks, hb0, hb1,
-    heparams, hebody, hcparams, hcall, hcont, hparams, hresults,
-    hcontOps, hres, hslots⟩ := inspect_full funcs fid site hi
+  obtain ⟨caller, calleeFunc, callee, target, entry, cont, contId, results,
+    hcaller, hcal, hlowered, hsiteCal, hentry, hb0, hcont'eq, heparams, hebody, hcparams,
+    hcall, hcont, hparams, hresults, hcontOps, hres, hslots⟩ :=
+    inspect_full funcs fid site hi
   obtain ⟨argsRoom, arity, entryOk, entryBound, dstRoom, unique, resultRoom,
     contFits, arms⟩ := checkedSite site checked
   have hl : Fmir.FromSmir.lower calleeFunc = some site.callee := by
@@ -3193,7 +3191,7 @@ public theorem lower_equiv_of_acyclic (funcs : Array Func) (fid : FuncId)
       Smir.execFunc funcs fid (2 * k + 2) args mem := by
     have h := lower_exec funcs fid site checked caller hcaller calleeFunc target hcal
       hl hparams hresults hslots
-      entry cont 1 hb0 hb1 hcall (by rw [hres]; exact hcont)
+      entry cont contId hb0 hcont'eq hcall (by rw [hres]; exact hcont)
       ⟨hentry, hebody, hcparams⟩
       (by rw [hcontOps])
       k args mem (fit caller hcaller)
@@ -3453,10 +3451,10 @@ public theorem lower_exec_of_bounded (funcs : Array Func) (fid : FuncId)
       admissible (site.args.map (fun id => (Func.entryEnv caller args)[id]?.getD (Value.i32 0))) mem) :
     Fmir.exec p (calleeTicks + 2) args mem =
       Smir.execFunc funcs fid (2 * calleeTicks + 2) args mem := by
-  obtain ⟨caller, calleeFunc, callee, target, entry, cont, results,
-    hcaller, hcal, hlowered, hsiteCal, hentry, hblocks, hb0, hb1,
-    heparams, hebody, hcparams, hcall, hcont, hparams, hresults,
-    hcontOps, hres, hslots⟩ := inspect_full funcs fid site hi
+  obtain ⟨caller, calleeFunc, callee, target, entry, cont, contId, results,
+    hcaller, hcal, hlowered, hsiteCal, hentry, hb0, hcont'eq, heparams, hebody, hcparams,
+    hcall, hcont, hparams, hresults, hcontOps, hres, hslots⟩ :=
+    inspect_full funcs fid site hi
   obtain ⟨argsRoom, arity, entryOk, entryBound, dstRoom, unique, resultRoom,
     contFits, arms⟩ := checkedSite site checked
   have hl : Fmir.FromSmir.lower calleeFunc = some site.callee := by
@@ -3488,7 +3486,7 @@ public theorem lower_exec_of_bounded (funcs : Array Func) (fid : FuncId)
     exact sound
   have h := lower_exec funcs fid site checked caller hcaller calleeFunc target hcal
     hl hparams hresults hslots
-    entry cont 1 hb0 hb1 hcall (by rw [hres]; exact hcont)
+    entry cont contId hb0 hcont'eq hcall (by rw [hres]; exact hcont)
     ⟨hentry, hebody, hcparams⟩
     (by rw [hcontOps])
     calleeTicks args mem (fit caller hcaller)
@@ -3520,10 +3518,10 @@ public theorem lower_equiv_of_bounded (funcs : Array Func) (fid : FuncId)
     (res : Res) (finished : res ≠ .timeout) :
     (∃ ticks, Fmir.exec p ticks args mem = res) ↔
       (∃ fuel, Smir.execFunc funcs fid fuel args mem = res) := by
-  obtain ⟨caller, calleeFunc, callee, target, entry, cont, results,
-    hcaller, hcal, hlowered, hsiteCal, hentry, hblocks, hb0, hb1,
-    heparams, hebody, hcparams, hcall, hcont, hparams, hresults,
-    hcontOps, hres, hslots⟩ := inspect_full funcs fid site hi
+  obtain ⟨caller, calleeFunc, callee, target, entry, cont, contId, results,
+    hcaller, hcal, hlowered, hsiteCal, hentry, hb0, hcont'eq, heparams, hebody, hcparams,
+    hcall, hcont, hparams, hresults, hcontOps, hres, hslots⟩ :=
+    inspect_full funcs fid site hi
   have hmain := lower_exec_of_bounded funcs fid site p hi checked prog calleeTicks admissible
     certified args mem fit typed admitted
   have hl : Fmir.FromSmir.lower calleeFunc = some site.callee := by
