@@ -7,6 +7,7 @@ public import Revold.Theorems.TargetFuel
 public import Revold.Theorems.Flatten
 public import Revold.Theorems.InlineLeaf
 public import Revold.Theorems.AcyclicFuel
+public import Revold.Theorems.ModuleFuel
 
 set_option autoImplicit false
 
@@ -2709,5 +2710,308 @@ public theorem lower_exec_of_acyclic (funcs : Array Func) (fid : FuncId)
     typed' finishes
   rw [prog] at h
   exact h
+
+private theorem fexec_sticky (p : Fmir.Program) (args : List Value) (mem : ByteArray)
+    (r : Res) (hnt : r ≠ .timeout) (f g : Nat) (le : f ≤ g)
+    (h : Fmir.exec p f args mem = r) : Fmir.exec p g args mem = r := by
+  unfold Fmir.exec at h ⊢
+  exact run_sticky p.arms r hnt f g p.entry _ le h
+
+/-- FMIR runs never produce an intermediate `.ok` state. -/
+public theorem fmir_noOk (arms : Array Fmir.Arm) (n : Nat) :
+    ∀ (pc : BlockId) (st : St) (r : Res), Fmir.run arms n pc st = r → ∀ s, r ≠ .ok s := by
+  induction n with
+  | zero =>
+    intro pc st r h s hc
+    rw [Fmir.run] at h
+    rw [← h] at hc
+    cases hc
+  | succ n ih =>
+    intro pc st r h s hc
+    rw [Fmir.run] at h
+    cases hs : Fmir.step arms pc st with
+    | next dst next =>
+      rw [hs] at h
+      exact ih dst next r h s hc
+    | ret vals m =>
+      rw [hs] at h
+      rw [← h] at hc
+      cases hc
+    | trap t =>
+      rw [hs] at h
+      rw [← h] at hc
+      cases hc
+
+private theorem call_noOk (blocks : Array Block) (funcs : Array Func) (st : St) (fid : FuncId)
+    (args dsts : List ValId) (cont : BlockId) (contArgs : List ValId)
+    (run : Array Block → BlockId → St → Res)
+    (hno : ∀ (bs : Array Block) (bid : BlockId) (s s' : St), run bs bid s ≠ .ok s')
+    (s : St) : execCall blocks funcs st fid args dsts cont contArgs run ≠ .ok s := by
+  unfold execCall
+  cases hf : funcs[fid]? with
+  | none => intro h; cases h
+  | some callee =>
+    cases ha : callArgs st args with
+    | none => intro h; cases h
+    | some vals =>
+      dsimp only
+      split
+      · rename_i valid
+        cases hr : run callee.blocks callee.entry (mkFrame callee vals st.mem) with
+        | ok s' => intro h; cases h
+        | timeout => intro h; cases h
+        | trap t => intro h; cases h
+        | ret results mem =>
+          dsimp only
+          split
+          · rename_i tyOk
+            cases hbd : bindDsts {st with mem := mem} dsts results with
+            | none => intro h; cases h
+            | some bound =>
+              dsimp only
+              cases hbp : bindParams blocks cont contArgs bound with
+              | none => intro h; cases h
+              | some next => intro h; exact hno blocks cont next s h
+          · intro h; cases h
+      · intro h; cases h
+
+public theorem noOk_aux (funcs : Array Func) :
+    ∀ (n : Nat),
+      (∀ (blocks : Array Block) (bid : BlockId) (st s : St),
+        execBlock blocks funcs n bid st ≠ .ok s) ∧
+      (∀ (blocks : Array Block) (term : Terminator) (st s : St),
+        execTerm blocks funcs n term st ≠ .ok s) := by
+  intro n
+  induction n with
+  | zero =>
+    constructor
+    · intro blocks bid st s
+      rw [Cfg.execBlock_zero_timeout]
+      intro h; cases h
+    · intro blocks term st s
+      rw [Cfg.execTerm_zero_timeout]
+      intro h; cases h
+  | succ m ih =>
+    constructor
+    · intro blocks bid st s
+      cases found : blocks[bid]? with
+      | none => unfold execBlock; rw [found]; intro h; cases h
+      | some blk =>
+        rw [Cfg.execBlock_unfold blocks funcs bid st blk found m]
+        cases hbody : StraightLine.execFrom st blk.body.toList with
+        | error t => intro h; cases h
+        | ok next => exact ih.2 blocks blk.term next s
+    · intro blocks term st s
+      have base := ih.1
+      unfold execTerm
+      cases term with
+      | jmp dst args =>
+        simp only
+        cases bindParams blocks dst args st with
+        | none => intro h; cases h
+        | some s' => exact base blocks dst s' s
+      | brIf cond bid args elseBid elseArgs =>
+        simp only
+        cases st.env[cond]? with
+        | none => intro h; cases h
+        | some v =>
+          cases v with
+          | i32 c =>
+            simp only
+            split
+            · cases bindParams blocks bid args st with
+              | none => intro h; cases h
+              | some s' => exact base blocks bid s' s
+            · cases bindParams blocks elseBid elseArgs st with
+              | none => intro h; cases h
+              | some s' => exact base blocks elseBid s' s
+          | _ => intro h; cases h
+      | switch scrut targets fallback args =>
+        simp only
+        cases st.env[scrut]? with
+        | none => intro h; cases h
+        | some v =>
+          cases v with
+          | i32 c =>
+            simp only
+            cases bindParams blocks (targets[c.toNat]?.getD fallback) args st with
+            | none => intro h; cases h
+            | some s' => exact base blocks _ s' s
+          | _ => intro h; cases h
+      | call f fnArgs dsts cont contArgs =>
+        simp only
+        exact call_noOk blocks funcs st f fnArgs dsts cont contArgs
+          (fun bs bid next => execBlock bs funcs m bid next) base s
+      | callIndirect expected table selector fnArgs dsts cont contArgs =>
+        simp only
+        cases st.env[selector]? with
+        | none => intro h; cases h
+        | some v =>
+          cases v with
+          | i32 slot =>
+            simp only
+            cases resolveIndirect funcs expected table slot.toNat with
+            | error t => intro h; cases h
+            | ok fid =>
+              simp only
+              exact call_noOk blocks funcs st fid fnArgs dsts cont contArgs
+                (fun bs bid next => execBlock bs funcs m bid next) base s
+          | _ => intro h; cases h
+      | ret vals =>
+        intro h; cases h
+
+/-- SMIR `execFunc` never produces an intermediate `.ok` state. -/
+public theorem execFunc_noOk (funcs : Array Func) (fid : FuncId) (fuel : Nat)
+    (args : List Value) (mem : ByteArray) (s : St) :
+    Smir.execFunc funcs fid fuel args mem ≠ .ok s := by
+  unfold Smir.execFunc
+  cases funcs[fid]? with
+  | none => intro h; cases h
+  | some f => exact (noOk_aux funcs fuel).1 f.blocks f.entry _ s
+
+
+/-- Both-direction preservation for one accepted call site: some FMIR tick
+budget yields a finished result `res` iff some SMIR fuel does. The callee and
+module settlements come from the checked acyclic certificates, so no semantic
+side conditions remain beyond the static typing of the call arguments. -/
+public theorem lower_equiv_of_acyclic (funcs : Array Func) (fid : FuncId)
+    (site : Site) (p : Fmir.Program)
+    (hi : Fmir.InlineFunc.inspect funcs fid = some site)
+    (checked : site.check = true)
+    (prog : site.program = p)
+    (calleeBudget moduleBudget : Nat)
+    (certified : ∀ (target : FuncId) (calleeFunc : Func), funcs[target]? = some calleeFunc →
+      Fmir.FromSmir.lower calleeFunc = some site.callee →
+        Revold.Theorems.AcyclicFuel.infer calleeFunc = some calleeBudget)
+    (moduleCert : Revold.Theorems.ModuleFuel.infer funcs fid = some moduleBudget)
+    (k : Nat) (hk : calleeBudget ≤ 2 * k) (hmod : moduleBudget ≤ 2 * k + 2)
+    (args : List Value) (mem : ByteArray)
+    (fit : ∀ caller, funcs[fid]? = some caller → args.length ≤ caller.nVals)
+    (typed : ∀ caller : Func, funcs[fid]? = some caller →
+      (site.args.map (fun id => (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).map
+        Value.ty = site.paramTypes)
+    (res : Res) (finished : res ≠ .timeout) :
+    (∃ ticks, Fmir.exec p ticks args mem = res) ↔
+      (∃ fuel, Smir.execFunc funcs fid fuel args mem = res) := by
+  obtain ⟨caller, calleeFunc, callee, target, entry, cont, results,
+    hcaller, hcal, hlowered, hsiteCal, hentry, hblocks, hb0, hb1,
+    heparams, hebody, hcparams, hcall, hcont, hparams, hresults,
+    hcontOps, hres, hslots⟩ := inspect_full funcs fid site hi
+  obtain ⟨argsRoom, arity, entryOk, entryBound, dstRoom, unique, resultRoom,
+    contFits, arms⟩ := checkedSite site checked
+  have hl : Fmir.FromSmir.lower calleeFunc = some site.callee := by
+    rwa [← hsiteCal] at hlowered
+  have inferred := certified target calleeFunc hcal hl
+  have even : 2 * (calleeBudget / 2) = calleeBudget := by
+    unfold Revold.Theorems.AcyclicFuel.infer Revold.Theorems.AcyclicFuel.check at inferred
+    split at inferred
+    · cases inferred; omega
+    · contradiction
+  have nvals : site.callee.nVals = calleeFunc.nVals := (lower_shape calleeFunc site.callee hl).2.1
+  have entryEq : site.callee.entry = calleeFunc.entry := (lower_shape calleeFunc site.callee hl).1
+  have room : (site.args.map (fun id =>
+      (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).length ≤ calleeFunc.nVals := by
+    rw [List.length_map]
+    have h := arity.2
+    rw [← arity.1] at h
+    rw [nvals] at h
+    exact h
+  have sound := Revold.Theorems.AcyclicFuel.infer_sound inferred funcs target hcal
+    (site.args.map (fun id => (Func.entryEnv caller args)[id]?.getD (Value.i32 0))) mem calleeBudget
+    (Nat.le_refl _)
+  rw [Func.execFunc_entry funcs target calleeFunc calleeBudget _ mem hcal,
+    entryEnv_mkFrame calleeFunc _ mem room] at sound
+  change Smir.execBlock calleeFunc.blocks funcs calleeBudget calleeFunc.entry
+    (Smir.mkFrame calleeFunc
+      (site.args.map (fun id =>
+        (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).toArray mem) ≠ .timeout at sound
+  have base : Fmir.run site.callee.arms (calleeBudget / 2) site.callee.entry
+      (Smir.mkFrame calleeFunc
+        (site.args.map (fun id =>
+          (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).toArray mem) ≠ .timeout := by
+    rw [calleeAgrees funcs calleeFunc site.callee hl, entryEq, even]
+    exact sound
+  have finishes : Fmir.run site.callee.arms k site.callee.entry
+      (Smir.mkFrame calleeFunc
+        (site.args.map (fun id =>
+          (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).toArray mem) ≠ .timeout := by
+    have hk2 : calleeBudget / 2 ≤ k := by omega
+    cases hr : Fmir.run site.callee.arms (calleeBudget / 2) site.callee.entry
+        (Smir.mkFrame calleeFunc
+          (site.args.map (fun id =>
+            (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).toArray mem) with
+    | timeout => exact absurd hr base
+    | ok s => exact (fmir_noOk site.callee.arms (calleeBudget / 2) _ _ (.ok s) hr s rfl).elim
+    | ret vals m =>
+      rw [run_sticky site.callee.arms (.ret vals m) (by intro h; cases h)
+        _ _ _ _ hk2 hr]
+      intro h; cases h
+    | trap t =>
+      rw [run_sticky site.callee.arms (.trap t) (by intro h; cases h)
+        _ _ _ _ hk2 hr]
+      intro h; cases h
+  have hmain : Fmir.exec p (k + 2) args mem =
+      Smir.execFunc funcs fid (2 * k + 2) args mem := by
+    have h := lower_exec funcs fid site checked caller hcaller calleeFunc target hcal
+      hl hparams hresults hslots
+      entry cont 1 hb0 hb1 hcall (by rw [hres]; exact hcont)
+      ⟨hentry, hblocks, heparams, hebody, hcparams⟩
+      (by rw [hcontOps])
+      k args mem (fit caller hcaller)
+      (by rwa [← hslots])
+      (typed caller hcaller) finishes
+    rwa [prog] at h
+  have sNonT : Smir.execFunc funcs fid (2 * k + 2) args mem ≠ .timeout := by
+    have hnt := Revold.Theorems.ModuleFuel.infer_sound moduleCert args mem
+    cases hr : Smir.execFunc funcs fid moduleBudget args mem with
+    | timeout => exact absurd hr hnt
+    | ret vals m =>
+      exact fun h => by
+        rw [SmirFuel.execFunc_of_le funcs fid args mem hmod hr (by intro h; cases h)] at h
+        cases h
+    | trap t =>
+      exact fun h => by
+        rw [SmirFuel.execFunc_of_le funcs fid args mem hmod hr (by intro h; cases h)] at h
+        cases h
+    | ok s => exact absurd hr (by
+        intro h; exact execFunc_noOk funcs fid moduleBudget args mem s h)
+  have fNonT : Fmir.exec p (k + 2) args mem ≠ .timeout := by
+    rw [hmain]; exact sNonT
+  have fFixed : (∃ ticks, Fmir.exec p ticks args mem = res) ↔
+      Fmir.exec p (k + 2) args mem = res := by
+    constructor
+    · rintro ⟨ticks, ht⟩
+      by_cases le : ticks ≤ k + 2
+      · exact fexec_sticky p args mem res finished ticks (k + 2) le ht
+      · have le' : k + 2 ≤ ticks := Nat.le_of_not_le le
+        cases hr : Fmir.exec p (k + 2) args mem with
+        | timeout => exact absurd hr fNonT
+        | ok s => exact (fmir_noOk p.arms (k + 2) p.entry _ (.ok s) hr s rfl).elim
+        | ret vals m =>
+          have h := fexec_sticky p args mem (.ret vals m) (by intro h; cases h) (k + 2) ticks le' hr
+          rw [h] at ht; exact ht
+        | trap t =>
+          have h := fexec_sticky p args mem (.trap t) (by intro h; cases h) (k + 2) ticks le' hr
+          rw [h] at ht; exact ht
+    · intro h; exact ⟨k + 2, h⟩
+  have sFixed : (∃ fuel, Smir.execFunc funcs fid fuel args mem = res) ↔
+      Smir.execFunc funcs fid (2 * k + 2) args mem = res := by
+    constructor
+    · rintro ⟨fuel, hf⟩
+      by_cases le : fuel ≤ 2 * k + 2
+      · exact SmirFuel.execFunc_of_le funcs fid args mem le hf finished
+      · have le' : 2 * k + 2 ≤ fuel := Nat.le_of_not_le le
+        cases hr : Smir.execFunc funcs fid (2 * k + 2) args mem with
+        | timeout => exact absurd hr sNonT
+        | ok s => exact absurd hr (by
+            intro h; exact execFunc_noOk funcs fid (2 * k + 2) args mem s h)
+        | ret vals m =>
+          have h := SmirFuel.execFunc_of_le funcs fid args mem le' hr (by intro h; cases h)
+          rw [h] at hf; exact hf
+        | trap t =>
+          have h := SmirFuel.execFunc_of_le funcs fid args mem le' hr (by intro h; cases h)
+          rw [h] at hf; exact hf
+    · intro h; exact ⟨2 * k + 2, h⟩
+  rw [fFixed, sFixed, hmain]
 
 end Revold.Theorems.InlineFunc
