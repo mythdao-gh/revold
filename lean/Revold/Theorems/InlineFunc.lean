@@ -2317,9 +2317,8 @@ public theorem lower_exec (funcs : Array Func) (fid : FuncId) (site : Site)
       (Smir.mkFrame calleeFunc
         (site.args.map (fun id =>
           (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).toArray mem) ≠ .timeout) :
-    ∃ fuel, Fmir.exec site.program (k + 2) args mem =
-      Smir.execFunc funcs fid fuel args mem := by
-  refine ⟨2 * k + 2, ?_⟩
+    Fmir.exec site.program (k + 2) args mem =
+      Smir.execFunc funcs fid (2 * k + 2) args mem := by
   rw [Func.execFunc_entry funcs fid caller (2 * k + 2) args mem hcaller]
   -- the entry block lookup and its empty body
   have entryBlock : caller.blocks[caller.entry]? = some callBlock := by
@@ -2568,8 +2567,8 @@ public theorem lower_exec_of_lower (funcs : Array Func) (fid : FuncId)
         (Smir.mkFrame calleeFunc
           (site.args.map (fun id =>
             (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).toArray mem) ≠ .timeout) :
-    ∃ fuel, Fmir.exec p (k + 2) args mem =
-      Smir.execFunc funcs fid fuel args mem := by
+    Fmir.exec p (k + 2) args mem =
+      Smir.execFunc funcs fid (2 * k + 2) args mem := by
   -- structural shape from the recognizer
   obtain ⟨caller, calleeFunc, callee, target, entry, cont, results,
     hcaller, hcal, hlowered, hsiteCal, hentry, hblocks, hb0, hb1,
@@ -2659,8 +2658,8 @@ public theorem lower_exec_of_acyclic (funcs : Array Func) (fid : FuncId)
     (typed : ∀ caller : Func, funcs[fid]? = some caller →
       (site.args.map (fun id => (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).map
         Value.ty = site.paramTypes) :
-    ∃ fuel, Fmir.exec p (budget / 2 + 2) args mem =
-      Smir.execFunc funcs fid fuel args mem := by
+    Fmir.exec p (budget / 2 + 2) args mem =
+      Smir.execFunc funcs fid (2 * (budget / 2) + 2) args mem := by
   obtain ⟨caller, calleeFunc, callee, target, entry, cont, results,
     hcaller, hcal, hlowered, hsiteCal, hentry, hblocks, hb0, hb1,
     heparams, hebody, hcparams, hcall, hcont, hparams, hresults,
@@ -2708,6 +2707,7 @@ public theorem lower_exec_of_acyclic (funcs : Array Func) (fid : FuncId)
     (budget / 2) args mem (fit caller hcaller)
     (by rwa [← hslots])
     typed' finishes
-  rwa [prog] at h
+  rw [prog] at h
+  exact h
 
 end Revold.Theorems.InlineFunc
