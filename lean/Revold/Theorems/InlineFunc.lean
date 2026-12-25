@@ -8,6 +8,7 @@ public import Revold.Theorems.Flatten
 public import Revold.Theorems.InlineLeaf
 public import Revold.Theorems.AcyclicFuel
 public import Revold.Theorems.ModuleFuel
+public import Revold.Theorems.BoundedPipeline
 
 set_option autoImplicit false
 
@@ -3012,6 +3013,357 @@ public theorem lower_equiv_of_acyclic (funcs : Array Func) (fid : FuncId)
           have h := SmirFuel.execFunc_of_le funcs fid args mem le' hr (by intro h; cases h)
           rw [h] at hf; exact hf
     · intro h; exact ⟨2 * k + 2, h⟩
+  rw [fFixed, sFixed, hmain]
+
+/-- `portBound` is never a timeout: it either traps or returns. -/
+public theorem portBound_noTimeout (cont : Array Instr) (results : List ValId) (bound : St) :
+    portBound cont results bound ≠ .timeout := by
+  unfold portBound
+  cases runInstrsFrom bound cont 0 <;> simp
+
+/-- `portRet` is never a timeout: it either traps or returns. -/
+public theorem portRet_noTimeout (before : Array Value) (dsts : List ValId) (types : List Ty)
+    (cont : Array Instr) (results : List ValId) (vals : List Value) (mem : ByteArray) :
+    portRet before dsts types cont results vals mem ≠ .timeout := by
+  unfold portRet
+  split
+  · cases Smir.bindDsts ⟨before, mem⟩ dsts vals with
+    | none => simp
+    | some bound => exact portBound_noTimeout cont results bound
+  · simp
+
+/-- The spliced program does not time out when the callee settles within the
+tick budget. Derived from `splicedAgrees` by cases on the callee's outcome,
+after the dispatch tick advances into the spliced callee. -/
+public theorem spliced_noTimeout (site : Site)
+    (checked : site.check = true)
+    (caller : Func)
+    (calleeFunc : Func)
+    (lowered : Fmir.FromSmir.lower calleeFunc = some site.callee)
+    (slotAgree : site.callerSlots = caller.nVals)
+    (k : Nat) (args : List Value) (mem : ByteArray)
+    (fit : args.length ≤ caller.nVals)
+    (frameRoom : site.args.all (· < caller.nVals) = true)
+    (typed : (site.args.map (fun id =>
+        (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).map Value.ty = site.paramTypes)
+    (finishes : Fmir.run site.callee.arms k site.callee.entry
+      (Smir.mkFrame calleeFunc
+        (site.args.map (fun id =>
+          (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).toArray mem) ≠ .timeout) :
+    Fmir.exec site.program (k + 2) args mem ≠ .timeout := by
+  -- the state bridge (identical to lower_exec)
+  have emitNVals : site.program.nVals = caller.nVals + site.callee.nVals := by
+    unfold Site.program emit
+    rw [slotAgree]
+  have nvalsEq : site.callee.nVals = calleeFunc.nVals := (lower_shape calleeFunc site.callee lowered).2.1
+  have mkFrameNil : (Smir.mkFrame calleeFunc #[] mem).env =
+      Revold.Theorems.InlineLeaf.zeros calleeFunc.nVals := by
+    simp [Smir.mkFrame, Revold.Theorems.InlineLeaf.zeros]
+  have envEq : List.foldl (fun e i => e.set! i args[i]!)
+      (List.replicate (caller.nVals + site.callee.nVals) (Value.i32 0)).toArray
+      (List.range args.length)
+      = Func.entryEnv caller args ++ (Smir.mkFrame calleeFunc #[] mem).env := by
+    rw [show (List.replicate (caller.nVals + site.callee.nVals) (Value.i32 0)).toArray
+        = Revold.Theorems.InlineLeaf.zeros (caller.nVals + site.callee.nVals) from rfl]
+    rw [nvalsEq, Revold.Theorems.InlineLeaf.zeros_add,
+      Revold.Theorems.InlineLeaf.append_arg_writes
+        (Revold.Theorems.InlineLeaf.zeros caller.nVals)
+        (Revold.Theorems.InlineLeaf.zeros calleeFunc.nVals)
+        args (List.range args.length) (by
+        intro i hi
+        rw [Revold.Theorems.InlineLeaf.zeros_size]
+        exact Nat.lt_of_lt_of_le (List.mem_range.mp hi) fit)]
+    rw [mkFrameNil]
+    rfl
+  have initIs : (⟨Func.entryEnv caller args ++ (Smir.mkFrame calleeFunc #[] mem).env, mem⟩ : St)
+      = Relocate.embed (Func.entryEnv caller args) #[] (Smir.mkFrame calleeFunc #[] mem) := by
+    unfold Relocate.embed
+    rfl
+  have envLen : (Func.entryEnv caller args).size = caller.nVals :=
+    Func.entryEnv_length caller args
+  have readRoom : site.args.all (· < (Func.entryEnv caller args).size) = true := by
+    rw [envLen]; exact frameRoom
+  obtain ⟨vals, readOK, lenOK⟩ :=
+    Revold.Theorems.InlineLeaf.read_call ⟨Func.entryEnv caller args, mem⟩ site.args readRoom
+  have valsForm : vals = site.args.map (fun id =>
+      ((Func.entryEnv caller args)[id]?).getD (Value.i32 0)) :=
+    Revold.Theorems.InlineLeaf.mapM_getD _ _ _ _ readOK
+  rw [valsForm] at lenOK
+  have guardRoom : vals.length ≤ calleeFunc.nVals := by
+    rw [valsForm, lenOK]
+    have h := (checkedSite site checked).arity.2
+    rw [← (checkedSite site checked).arity.1] at h
+    rw [nvalsEq] at h
+    exact h
+  have ebound := entry_bound_of_check site checked
+  have frameSz : (Smir.mkFrame calleeFunc #[] mem).env.size = site.callee.nVals := by
+    rw [nvalsEq]
+    exact Revold.Theorems.InlineLeaf.frame_size calleeFunc #[] mem
+  have step := dispatchStep site checked (Func.entryEnv caller args)
+    (Smir.mkFrame calleeFunc #[] mem) (by rw [Func.entryEnv_length, ← slotAgree])
+    frameSz vals (by
+      have h : site.args.map (fun id => (Func.entryEnv caller args)[id]?.getD (Value.i32 0)) = vals :=
+        valsForm.symm
+      simp [h]) (by rw [valsForm]; exact typed)
+  obtain ⟨bound, hstep, hbind, hsize⟩ := step
+  have lenVals : vals.length = site.args.length := by
+    rw [valsForm]; exact lenOK
+  have hinit := Revold.Theorems.InlineLeaf.bindFrame_init calleeFunc vals mem guardRoom
+  rw [lenVals] at hinit
+  rw [hbind] at hinit
+  have hboundEq : bound = Smir.mkFrame calleeFunc vals.toArray mem :=
+    Option.some.inj hinit
+  have beforeSz : (Func.entryEnv caller args).size = site.callerSlots := by
+    rw [Func.entryEnv_length, ← slotAgree]
+  have agrees := splicedAgrees (Func.entryEnv caller args) #[] site.callee
+    site.args site.dsts site.resultTypes site.continuationOps site.results
+    (good_of_check site checked).1
+    (Smir.mkFrame calleeFunc vals.toArray mem)
+    (by
+      rw [Revold.Theorems.InlineLeaf.frame_size]
+      exact ((lower_shape calleeFunc site.callee lowered).2.1).symm)
+    (by
+      have h := (checkedSite site checked).dstRoom
+      rwa [← beforeSz] at h)
+    (checkedSite site checked).unique.1
+    (checkedSite site checked).unique.2
+    (by
+      have h := (checkedSite site checked).contFits
+      rwa [← beforeSz] at h)
+    (by
+      have h := (checkedSite site checked).resultRoom
+      rwa [← beforeSz] at h)
+    (good_of_check site checked).2
+    (lower_noChecked calleeFunc site.callee lowered)
+    k site.callee.entry ebound
+  -- the spliced run after dispatch, at k+1 ticks, is not a timeout
+  have runNoT : Fmir.run site.program.arms (k + 1) (1 + site.callee.entry)
+      (Relocate.embed (Func.entryEnv caller args) #[] (Smir.mkFrame calleeFunc vals.toArray mem))
+      ≠ .timeout := by
+    have progIs : site.program = emit site.callee (Func.entryEnv caller args).size
+        (Func.entryEnv caller args).size (1 + site.callee.arms.size) site.args site.dsts
+        site.resultTypes site.continuationOps site.results := by
+      unfold Site.program emit
+      rw [beforeSz]
+    cases calleeRun : Fmir.run site.callee.arms k site.callee.entry
+        (Smir.mkFrame calleeFunc vals.toArray mem) with
+    | timeout =>
+      have fin2 : Fmir.run site.callee.arms k site.callee.entry
+          (Smir.mkFrame calleeFunc vals.toArray mem) ≠ .timeout := by
+        simpa [valsForm] using finishes
+      exact absurd calleeRun fin2
+    | ok st => exact (fmir_noOk site.callee.arms k site.callee.entry _ (.ok st) calleeRun st rfl).elim
+    | trap t =>
+      simp only [calleeRun] at agrees
+      rw [show site.callee.arms.size + 1 = 1 + site.callee.arms.size from Nat.add_comm ..] at agrees
+      rw [progIs]
+      have sticky := run_sticky (emit site.callee (Func.entryEnv caller args).size
+        (Func.entryEnv caller args).size (1 + site.callee.arms.size) site.args site.dsts
+        site.resultTypes site.continuationOps site.results).arms (.trap t)
+        (by intro h; cases h) k (k + 1) (1 + site.callee.entry) _
+        (Nat.le_succ k) agrees
+      rw [sticky]
+      intro h; cases h
+    | ret results mem' =>
+      simp only [calleeRun] at agrees
+      rw [show site.callee.arms.size + 1 = 1 + site.callee.arms.size from Nat.add_comm ..] at agrees
+      rw [progIs, agrees]
+      exact portRet_noTimeout _ _ _ _ _ _ _
+  -- dispatch: Fmir.exec p (k+2) = the spliced run at k+1 from the bound frame
+  have hrun : Fmir.exec site.program (k + 2) args mem =
+      Fmir.run site.program.arms (k + 1) (1 + site.callee.entry)
+        (Relocate.embed (Func.entryEnv caller args) #[] (Smir.mkFrame calleeFunc vals.toArray mem)) := by
+    unfold Fmir.exec
+    rw [emitNVals]
+    dsimp only
+    rw [envEq]
+    rw [initIs]
+    show Fmir.run site.program.arms ((k + 1) + 1) site.program.entry _ = _
+    rw [Fmir.run.eq_def]
+    dsimp only
+    show (match Fmir.step site.program.arms 0 _ with
+          | .next dst next => Fmir.run site.program.arms (k + 1) dst next
+          | .ret v m => .ret v m
+          | .trap reason => .trap reason) = _
+    rw [hstep]
+    simp only
+    rw [hboundEq]
+  rw [hrun]
+  exact runNoT
+
+
+/-- Call-site execution preservation with a *cyclic* callee: the settlement
+condition of `lower_exec` is discharged by a `BoundedPipeline.Budget`
+certificate over the callee, which may contain loops. The caller supplies the
+admissible-input predicate and shows the call arguments satisfy it. -/
+public theorem lower_exec_of_bounded (funcs : Array Func) (fid : FuncId)
+    (site : Site) (p : Fmir.Program)
+    (hi : Fmir.InlineFunc.inspect funcs fid = some site)
+    (checked : site.check = true)
+    (prog : site.program = p)
+    (calleeTicks : Nat)
+    (admissible : List Value → ByteArray → Prop)
+    (certified : ∀ (target : FuncId) (calleeFunc : Func),
+      funcs[target]? = some calleeFunc →
+      Fmir.FromSmir.lower calleeFunc = some site.callee →
+        BoundedPipeline.Budget calleeFunc calleeTicks admissible)
+    (args : List Value) (mem : ByteArray)
+    (fit : ∀ caller, funcs[fid]? = some caller → args.length ≤ caller.nVals)
+    (typed : ∀ caller : Func, funcs[fid]? = some caller →
+      (site.args.map (fun id => (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).map
+        Value.ty = site.paramTypes)
+    (admitted : ∀ caller : Func, funcs[fid]? = some caller →
+      admissible (site.args.map (fun id => (Func.entryEnv caller args)[id]?.getD (Value.i32 0))) mem) :
+    Fmir.exec p (calleeTicks + 2) args mem =
+      Smir.execFunc funcs fid (2 * calleeTicks + 2) args mem := by
+  obtain ⟨caller, calleeFunc, callee, target, entry, cont, results,
+    hcaller, hcal, hlowered, hsiteCal, hentry, hblocks, hb0, hb1,
+    heparams, hebody, hcparams, hcall, hcont, hparams, hresults,
+    hcontOps, hres, hslots⟩ := inspect_full funcs fid site hi
+  obtain ⟨argsRoom, arity, entryOk, entryBound, dstRoom, unique, resultRoom,
+    contFits, arms⟩ := checkedSite site checked
+  have hl : Fmir.FromSmir.lower calleeFunc = some site.callee := by
+    rwa [← hsiteCal] at hlowered
+  have nvals : site.callee.nVals = calleeFunc.nVals := (lower_shape calleeFunc site.callee hl).2.1
+  have entryEq : site.callee.entry = calleeFunc.entry := (lower_shape calleeFunc site.callee hl).1
+  have room : (site.args.map (fun id =>
+      (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).length ≤ calleeFunc.nVals := by
+    rw [List.length_map]
+    have h := arity.2
+    rw [← arity.1] at h
+    rw [nvals] at h
+    exact h
+  have budget := certified target calleeFunc hcal hl
+  have sound := BoundedPipeline.Budget.noTimeout budget funcs target hcal
+    (site.args.map (fun id => (Func.entryEnv caller args)[id]?.getD (Value.i32 0))) mem
+    (admitted caller hcaller)
+  rw [Func.execFunc_entry funcs target calleeFunc (2 * calleeTicks) _ mem hcal,
+    entryEnv_mkFrame calleeFunc _ mem room] at sound
+  change Smir.execBlock calleeFunc.blocks funcs (2 * calleeTicks) calleeFunc.entry
+    (Smir.mkFrame calleeFunc
+      (site.args.map (fun id =>
+        (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).toArray mem) ≠ .timeout at sound
+  have finishes : Fmir.run site.callee.arms calleeTicks site.callee.entry
+      (Smir.mkFrame calleeFunc
+        (site.args.map (fun id =>
+          (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).toArray mem) ≠ .timeout := by
+    rw [calleeAgrees funcs calleeFunc site.callee hl, entryEq]
+    exact sound
+  have h := lower_exec funcs fid site checked caller hcaller calleeFunc target hcal
+    hl hparams hresults hslots
+    entry cont 1 hb0 hb1 hcall (by rw [hres]; exact hcont)
+    ⟨hentry, hblocks, heparams, hebody, hcparams⟩
+    (by rw [hcontOps])
+    calleeTicks args mem (fit caller hcaller)
+    (by rwa [← hslots])
+    (typed caller hcaller) finishes
+  rwa [prog] at h
+
+/-- Both-direction preservation for a *cyclic* callee under a bounded
+certificate: some FMIR tick budget yields a finished result `res` iff some
+SMIR fuel does. -/
+public theorem lower_equiv_of_bounded (funcs : Array Func) (fid : FuncId)
+    (site : Site) (p : Fmir.Program)
+    (hi : Fmir.InlineFunc.inspect funcs fid = some site)
+    (checked : site.check = true)
+    (prog : site.program = p)
+    (calleeTicks : Nat)
+    (admissible : List Value → ByteArray → Prop)
+    (certified : ∀ (target : FuncId) (calleeFunc : Func),
+      funcs[target]? = some calleeFunc →
+      Fmir.FromSmir.lower calleeFunc = some site.callee →
+        BoundedPipeline.Budget calleeFunc calleeTicks admissible)
+    (args : List Value) (mem : ByteArray)
+    (fit : ∀ caller, funcs[fid]? = some caller → args.length ≤ caller.nVals)
+    (typed : ∀ caller : Func, funcs[fid]? = some caller →
+      (site.args.map (fun id => (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).map
+        Value.ty = site.paramTypes)
+    (admitted : ∀ caller : Func, funcs[fid]? = some caller →
+      admissible (site.args.map (fun id => (Func.entryEnv caller args)[id]?.getD (Value.i32 0))) mem)
+    (res : Res) (finished : res ≠ .timeout) :
+    (∃ ticks, Fmir.exec p ticks args mem = res) ↔
+      (∃ fuel, Smir.execFunc funcs fid fuel args mem = res) := by
+  obtain ⟨caller, calleeFunc, callee, target, entry, cont, results,
+    hcaller, hcal, hlowered, hsiteCal, hentry, hblocks, hb0, hb1,
+    heparams, hebody, hcparams, hcall, hcont, hparams, hresults,
+    hcontOps, hres, hslots⟩ := inspect_full funcs fid site hi
+  have hmain := lower_exec_of_bounded funcs fid site p hi checked prog calleeTicks admissible
+    certified args mem fit typed admitted
+  have hl : Fmir.FromSmir.lower calleeFunc = some site.callee := by
+    rwa [← hsiteCal] at hlowered
+  have budget := certified target calleeFunc hcal hl
+  -- FMIR is finished at calleeTicks + 2 because the callee settles there
+  have fNonT : Fmir.exec p (calleeTicks + 2) args mem ≠ .timeout := by
+    have nvals : site.callee.nVals = calleeFunc.nVals :=
+      (lower_shape calleeFunc site.callee hl).2.1
+    have room : (site.args.map (fun id =>
+        (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).length ≤ calleeFunc.nVals := by
+      rw [List.length_map]
+      have h := (checkedSite site checked).arity.2
+      rw [← (checkedSite site checked).arity.1] at h
+      rw [nvals] at h
+      exact h
+    have sound := BoundedPipeline.Budget.noTimeout budget funcs target hcal
+      (site.args.map (fun id => (Func.entryEnv caller args)[id]?.getD (Value.i32 0))) mem
+      (admitted caller hcaller)
+    rw [Func.execFunc_entry funcs target calleeFunc (2 * calleeTicks) _ mem hcal,
+      entryEnv_mkFrame calleeFunc _ mem room] at sound
+    change Smir.execBlock calleeFunc.blocks funcs (2 * calleeTicks) calleeFunc.entry
+      (Smir.mkFrame calleeFunc
+        (site.args.map (fun id =>
+          (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).toArray mem) ≠ .timeout at sound
+    have finishes : Fmir.run site.callee.arms calleeTicks site.callee.entry
+        (Smir.mkFrame calleeFunc
+          (site.args.map (fun id =>
+            (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).toArray mem) ≠ .timeout := by
+      rw [calleeAgrees funcs calleeFunc site.callee hl, (lower_shape calleeFunc site.callee hl).1]
+      exact sound
+    rw [← prog]
+    exact spliced_noTimeout site checked caller calleeFunc hl hslots calleeTicks args mem
+      (fit caller hcaller)
+      (by rw [← hslots]; exact (checkedSite site checked).argsRoom)
+      (typed caller hcaller) finishes
+  have sNonT : Smir.execFunc funcs fid (2 * calleeTicks + 2) args mem ≠ .timeout := by
+    rw [← hmain]; exact fNonT
+  have fFixed : (∃ ticks, Fmir.exec p ticks args mem = res) ↔
+      Fmir.exec p (calleeTicks + 2) args mem = res := by
+    constructor
+    · rintro ⟨ticks, ht⟩
+      by_cases le : ticks ≤ calleeTicks + 2
+      · unfold Fmir.exec at ht ⊢
+        exact run_sticky p.arms res finished ticks (calleeTicks + 2) p.entry _ le ht
+      · have le' : calleeTicks + 2 ≤ ticks := Nat.le_of_not_le le
+        cases hr : Fmir.exec p (calleeTicks + 2) args mem with
+        | timeout => exact absurd hr fNonT
+        | ok s => exact (fmir_noOk p.arms (calleeTicks + 2) p.entry _ (.ok s) hr s rfl).elim
+        | ret vals m =>
+          unfold Fmir.exec at hr
+          have h := run_sticky p.arms (.ret vals m) (by intro h; cases h) _ _ _ _ le' hr
+          unfold Fmir.exec at ht
+          rw [h] at ht; exact ht
+        | trap t =>
+          unfold Fmir.exec at hr
+          have h := run_sticky p.arms (.trap t) (by intro h; cases h) _ _ _ _ le' hr
+          unfold Fmir.exec at ht
+          rw [h] at ht; exact ht
+    · intro h; exact ⟨calleeTicks + 2, h⟩
+  have sFixed : (∃ fuel, Smir.execFunc funcs fid fuel args mem = res) ↔
+      Smir.execFunc funcs fid (2 * calleeTicks + 2) args mem = res := by
+    constructor
+    · rintro ⟨fuel, hf⟩
+      by_cases le : fuel ≤ 2 * calleeTicks + 2
+      · exact SmirFuel.execFunc_of_le funcs fid args mem le hf finished
+      · have le' : 2 * calleeTicks + 2 ≤ fuel := Nat.le_of_not_le le
+        cases hr : Smir.execFunc funcs fid (2 * calleeTicks + 2) args mem with
+        | timeout => exact absurd hr sNonT
+        | ok s => exact absurd hr (execFunc_noOk funcs fid (2 * calleeTicks + 2) args mem s)
+        | ret vals m =>
+          have h := SmirFuel.execFunc_of_le funcs fid args mem le' hr (by intro h; cases h)
+          rw [h] at hf; exact hf
+        | trap t =>
+          have h := SmirFuel.execFunc_of_le funcs fid args mem le' hr (by intro h; cases h)
+          rw [h] at hf; exact hf
+    · intro h; exact ⟨2 * calleeTicks + 2, h⟩
   rw [fFixed, sFixed, hmain]
 
 end Revold.Theorems.InlineFunc

@@ -836,4 +836,17 @@ private def acyclicBudgetProbe (arg : Smir.Value) : Bool :=
     | .timeout, .ret [] final => final.size == 0
     | _, _ => false
 
+-- With the callee's settlement budget supplied (a loop that terminates), the
+-- spliced program agrees with SMIR at exactly `k + 2` FMIR ticks against
+-- `2 * k + 2` SMIR fuel — the shape of `InlineFunc.lower_exec_of_bounded`.
+private def loopBudgetProbe (k : Nat) : Bool :=
+  match Fmir.InlineFunc.lower #[inlineLoopCaller, inlineLoopCallee] 0 with
+  | none => false
+  | some p =>
+    reprStr (Smir.execFunc #[inlineLoopCaller, inlineLoopCallee] 0 (2 * k + 2) [] ByteArray.empty) ==
+      reprStr (Fmir.exec p (k + 2) [] ByteArray.empty)
+
+#guard loopBudgetProbe 9
+#guard loopBudgetProbe 20
+
 end Revold.Theorems.CompilerRegression
