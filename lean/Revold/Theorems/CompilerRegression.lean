@@ -825,6 +825,41 @@ private def callFromBlock1Caller : Smir.Func := {
   ]
 }
 
+-- A caller whose callee itself contains a call (an unresolved call graph) is
+-- refused by the recognizer: `FromSmir.lower` never accepts a call-containing
+-- function, so the nested callee has no lowering and `lower` returns `none`.
+private def nestedCallee : Smir.Func := {
+  nVals := 0
+  signature := { params := [], results := [] }
+  entry := 0
+  loopBounds := []
+  blocks := #[
+    { params := [], body := #[], term := .call 2 [] [] 1 [] },
+    { params := [], body := #[], term := .ret [] }
+  ]
+}
+
+private def nestedCaller : Smir.Func := {
+  nVals := 0
+  signature := { params := [], results := [] }
+  entry := 0
+  loopBounds := []
+  blocks := #[
+    { params := [], body := #[], term := .call 1 [] [] 1 [] },
+    { params := [], body := #[], term := .ret [] }
+  ]
+}
+
+private def nestedLeaf : Smir.Func := {
+  nVals := 0
+  signature := { params := [], results := [] }
+  entry := 0
+  loopBounds := []
+  blocks := #[{ params := [], body := #[], term := .ret [] }]
+}
+
+#guard Fmir.InlineFunc.lower #[nestedCaller, nestedCallee, nestedLeaf] 0 = none
+
 private def inlineLoopCaller : Smir.Func := {
   nVals := 0
   signature := { params := [], results := [] }

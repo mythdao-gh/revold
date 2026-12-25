@@ -2932,6 +2932,32 @@ public theorem lower_inspect (funcs : Array Func) (fid : FuncId) (p : Fmir.Progr
       exact ⟨site, rfl, checked, rfl⟩
     · contradiction
 
+/-- The recognizer refuses unresolved call graphs: any inspected site has a
+call-free callee, because `FromSmir.lower` refuses any function containing a
+call (`lower_callFree`). So a nested / unresolved call graph is never accepted
+by `inspect`, and `lower` returns `none` for it. -/
+public theorem inspect_callee_callFree (funcs : Array Func) (fid : FuncId) (site : Site)
+    (hi : Fmir.InlineFunc.inspect funcs fid = some site) :
+    ∃ calleeFunc : Smir.Func,
+      Fmir.FromSmir.lower calleeFunc = some site.callee ∧
+      calleeFunc.blocks.all (fun blk => Fmir.FromSmir.callFree blk.term) = true := by
+  obtain ⟨_, calleeFunc, _, _, _, _, _, _,
+    _, _, hlowered, hsiteCal, _, _, _, _, _, _, _, _, _, _, _, _⟩ :=
+    inspect_full funcs fid site hi
+  exact ⟨calleeFunc, by rwa [hsiteCal], Fmir.FromSmir.lower_callFree hlowered⟩
+
+/-- A lowered inlining result comes from a call-free callee. -/
+public theorem lower_callee_callFree (funcs : Array Func) (fid : FuncId) (p : Fmir.Program)
+    (lowered : Fmir.InlineFunc.lower funcs fid = some p) :
+    ∃ (site : Site) (calleeFunc : Smir.Func),
+      Fmir.InlineFunc.inspect funcs fid = some site ∧
+      site.check = true ∧ site.program = p ∧
+      Fmir.FromSmir.lower calleeFunc = some site.callee ∧
+      calleeFunc.blocks.all (fun blk => Fmir.FromSmir.callFree blk.term) = true := by
+  obtain ⟨site, hi, checked, prog⟩ := lower_inspect funcs fid p lowered
+  obtain ⟨calleeFunc, hlowered, hfree⟩ := inspect_callee_callFree funcs fid site hi
+  exact ⟨site, calleeFunc, hi, checked, prog, hlowered, hfree⟩
+
 public theorem lower_exec_of_acyclic (funcs : Array Func) (fid : FuncId)
     (site : Site) (p : Fmir.Program)
     (hi : Fmir.InlineFunc.inspect funcs fid = some site)
