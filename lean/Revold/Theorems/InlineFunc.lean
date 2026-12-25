@@ -2516,8 +2516,7 @@ public theorem lower_exec_gen (funcs : Array Func) (fid : FuncId) (site : Site)
     (contFound : caller.blocks[contId]? = some contBlock)
     (callTerm : callBlock.term = .call target site.args site.dsts contId [])
     (contTerm : contBlock.term = .ret site.results)
-    (shape : caller.entry = 0 ∧ caller.blocks.size = 2 ∧
-      callBlock.params = [] ∧ callBlock.body = #[] ∧ contBlock.params = [])
+    (shape : caller.entry = 0 ∧ callBlock.body = #[] ∧ contBlock.params = [])
     (contBody : contBlock.body = site.continuationOps)
     (k : Nat) (args : List Value) (mem : ByteArray)
     (fit : args.length ≤ caller.nVals)
@@ -2536,7 +2535,7 @@ public theorem lower_exec_gen (funcs : Array Func) (fid : FuncId) (site : Site)
     rw [shape.1]; exact b0
   have bodyRun : StraightLine.execFrom ⟨Func.entryEnv caller args, mem⟩
       callBlock.body.toList = .ok ⟨Func.entryEnv caller args, mem⟩ := by
-    rw [shape.2.2.2.1]
+    rw [shape.2.1]
     rfl
   rw [Cfg.execBlock_unfold caller.blocks funcs caller.entry
     ⟨Func.entryEnv caller args, mem⟩ callBlock entryBlock (2 * k + 1), bodyRun]
@@ -2728,7 +2727,7 @@ public theorem lower_exec_gen (funcs : Array Func) (fid : FuncId) (site : Site)
         dsimp only
         -- the continuation block binds no parameters
         have paramsNil : Smir.bindParams caller.blocks contId [] bnd = some bnd :=
-          Cfg.bindParams_nil caller.blocks contId bnd contBlock contFound shape.2.2.2.2
+          Cfg.bindParams_nil caller.blocks contId bnd contBlock contFound shape.2.2
         rw [paramsNil]
         simp only
         -- the continuation is the ret block: execBlock at 2k = runInstrs + ret
@@ -2766,8 +2765,7 @@ public theorem lower_exec (funcs : Array Func) (fid : FuncId) (site : Site)
     (contFound : caller.blocks[contId]? = some contBlock)
     (callTerm : callBlock.term = .call target site.args site.dsts contId [])
     (contTerm : contBlock.term = .ret site.results)
-    (shape : caller.entry = 0 ∧ caller.blocks.size = 2 ∧
-      callBlock.params = [] ∧ callBlock.body = #[] ∧ contBlock.params = [])
+    (shape : caller.entry = 0 ∧ callBlock.body = #[] ∧ contBlock.params = [])
     (contBody : contBlock.body = site.continuationOps)
     (k : Nat) (args : List Value) (mem : ByteArray)
     (fit : args.length ≤ caller.nVals)
@@ -2825,7 +2823,7 @@ public theorem lower_exec_of_lower (funcs : Array Func) (fid : FuncId)
   have h := lower_exec funcs fid site checked caller hcaller calleeFunc target hcal
     (by rwa [← hsiteCal] at hlowered) hparams hresults hslots
     entry cont 1 hb0 hb1 hcall (by rw [hres]; exact hcont)
-    ⟨hentry, hblocks, heparams, hebody, hcparams⟩
+    ⟨hentry, hebody, hcparams⟩
     (by rw [hcontOps])
     k args mem (fit caller hcaller)
     (by rwa [← hslots])
@@ -2944,7 +2942,7 @@ public theorem lower_exec_of_acyclic (funcs : Array Func) (fid : FuncId)
   have h := lower_exec funcs fid site checked caller hcaller calleeFunc target hcal
     hl hparams hresults hslots
     entry cont 1 hb0 hb1 hcall (by rw [hres]; exact hcont)
-    ⟨hentry, hblocks, heparams, hebody, hcparams⟩
+    ⟨hentry, hebody, hcparams⟩
     (by rw [hcontOps])
     (budget / 2) args mem (fit caller hcaller)
     (by rwa [← hslots])
@@ -3196,7 +3194,7 @@ public theorem lower_equiv_of_acyclic (funcs : Array Func) (fid : FuncId)
     have h := lower_exec funcs fid site checked caller hcaller calleeFunc target hcal
       hl hparams hresults hslots
       entry cont 1 hb0 hb1 hcall (by rw [hres]; exact hcont)
-      ⟨hentry, hblocks, heparams, hebody, hcparams⟩
+      ⟨hentry, hebody, hcparams⟩
       (by rw [hcontOps])
       k args mem (fit caller hcaller)
       (by rwa [← hslots])
@@ -3491,7 +3489,7 @@ public theorem lower_exec_of_bounded (funcs : Array Func) (fid : FuncId)
   have h := lower_exec funcs fid site checked caller hcaller calleeFunc target hcal
     hl hparams hresults hslots
     entry cont 1 hb0 hb1 hcall (by rw [hres]; exact hcont)
-    ⟨hentry, hblocks, heparams, hebody, hcparams⟩
+    ⟨hentry, hebody, hcparams⟩
     (by rw [hcontOps])
     calleeTicks args mem (fit caller hcaller)
     (by rwa [← hslots])
