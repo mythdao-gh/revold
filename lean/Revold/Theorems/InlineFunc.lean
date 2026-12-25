@@ -364,18 +364,18 @@ public theorem readPrefixDrop (before after : Array Value) (ids : List ValId) (d
 
 /-- The landing arm is caller code: it runs the caller's continuation against
 the caller prefix of the frame and returns the caller's result slots. -/
-public theorem landingStep (p : Fmir.Program) (dsts : List ValId) (types : List Ty)
+public theorem landingStep (p : Fmir.Program) (eargs : List ValId) (dsts : List ValId) (types : List Ty)
     (cont : Array Instr) (results : List ValId)
     (pre : St) (past : Array Value)
     (fits : Smir.Relocate.fits pre.env.size cont = true)
     (resultRoom : results.all (· < pre.env.size) = true) :
-    Fmir.step (emit p pre.env.size pre.env.size (p.arms.size + 1) [] dsts types cont results).arms
+    Fmir.step (emit p pre.env.size pre.env.size (p.arms.size + 1) eargs dsts types cont results).arms
         (p.arms.size + 1) (⟨pre.env ++ past, pre.mem⟩ : St) =
       match runInstrsFrom pre cont 0 with
       | .error t => .trap t
       | .ok next => .ret (results.map (fun id => next.env[id]?.getD (.i32 0))) next.mem := by
   unfold Fmir.step
-  rw [Fmir.InlineFunc.emit_landing p pre.env.size pre.env.size (p.arms.size + 1) [] dsts types
+  rw [Fmir.InlineFunc.emit_landing p pre.env.size pre.env.size (p.arms.size + 1) eargs dsts types
     cont results]
   dsimp only
   rw [runInstrsPrefixMap pre past cont fits]
@@ -391,7 +391,7 @@ public theorem landingStep (p : Fmir.Program) (dsts : List ValId) (types : List 
 /-- The returning case as a conditional: the landing jump fires only when the
 callee's result types match `types`, and a mismatch traps. This mirrors the
 type check in `execCall`, so the run correspondence can case on it. -/
-public theorem stepShiftRetIte (before after : Array Value) (p : Fmir.Program)
+public theorem stepShiftRetIte (before after : Array Value) (p : Fmir.Program) (eargs : List ValId)
     (dst : BlockId) (callee next : St) (a : Fmir.Arm) (found : p.arms[dst]? = some a)
     (fits : Smir.Relocate.fits callee.env.size a.ops = true)
     (ran : runInstrsFrom callee a.ops 0 = .ok next)
@@ -400,7 +400,7 @@ public theorem stepShiftRetIte (before after : Array Value) (p : Fmir.Program)
     (reads : vals.all (· < next.env.size) = true)
     (room : dsts.all (· < before.size) = true)
     (unique : dsts.Nodup) (arity : dsts.length = types.length) :
-    Fmir.step (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms (1 + dst)
+    Fmir.step (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms (1 + dst)
         (Relocate.embed before after callee) =
       if (vals.map (fun id => next.env[id]?.getD (.i32 0))).map Value.ty = types then
         match Smir.bindDsts ⟨before, next.mem⟩ dsts
@@ -411,13 +411,13 @@ public theorem stepShiftRetIte (before after : Array Value) (p : Fmir.Program)
   have body := bodyShift before after callee a fits
   unfold Fmir.step
   rw [show 1 + dst = dst + 1 from Nat.add_comm 1 dst]
-  rw [armAt p before.size before.size (p.arms.size + 1) [] dsts types cont results dst a found]
+  rw [armAt p before.size before.size (p.arms.size + 1) eargs dsts types cont results dst a found]
   obtain ⟨params, ops, tr⟩ := a
   simp only at transferEq
   subst transferEq
   simp only [shiftArm, shiftTransfer, body, ran, Except.map]
   unfold Fmir.jump
-  rw [Fmir.InlineFunc.emit_landing p before.size before.size (p.arms.size + 1) [] dsts types cont results]
+  rw [Fmir.InlineFunc.emit_landing p before.size before.size (p.arms.size + 1) eargs dsts types cont results]
   simp only [Option.bind_some]
   rw [Relocate.bindResults before after next vals dsts types reads room unique arity]
   by_cases typed : (vals.map (fun id => next.env[id]?.getD (.i32 0))).map Value.ty = types
@@ -966,26 +966,26 @@ public theorem splicedReturn (before after : Array Value) (p : Fmir.Program)
         | none => .trap .unreachable
       else .trap .unreachable := by
   subst landingAt
-  exact stepShiftRetIte before after p dst callee next a found fits ran vals transferEq
+  exact stepShiftRetIte before after p [] dst callee next a found fits ran vals transferEq
     dsts types cont results reads room unique arity
 
 
 /-- Once the spliced program reaches its landing arm, any further tick budget
 yields exactly the caller's continuation outcome. This is what makes the
 landing step absorb the extra tick a spliced callee needs. -/
-public theorem landingRun (p : Fmir.Program) (dsts : List ValId) (types : List Ty)
+public theorem landingRun (p : Fmir.Program) (eargs : List ValId) (dsts : List ValId) (types : List Ty)
     (cont : Array Instr) (results : List ValId) (pre : St) (past : Array Value)
     (fits : Smir.Relocate.fits pre.env.size cont = true)
     (resultRoom : results.all (· < pre.env.size) = true) :
     ∀ n : Nat,
-      Fmir.run (Fmir.InlineFunc.emit p pre.env.size pre.env.size (p.arms.size + 1) [] dsts types
+      Fmir.run (Fmir.InlineFunc.emit p pre.env.size pre.env.size (p.arms.size + 1) eargs dsts types
           cont results).arms
         (n + 1) (p.arms.size + 1) (⟨pre.env ++ past, pre.mem⟩ : St) =
       match runInstrsFrom pre cont 0 with
       | .error t => .trap t
       | .ok next => .ret (results.map (fun id => next.env[id]?.getD (.i32 0))) next.mem := by
   intro n
-  rw [Fmir.run, landingStep p dsts types cont results pre past fits resultRoom]
+  rw [Fmir.run, landingStep p eargs dsts types cont results pre past fits resultRoom]
   cases runInstrsFrom pre cont 0 with
   | error t => rfl
   | ok next => rfl
@@ -1072,19 +1072,19 @@ bound into the caller frame: run the continuation and return its values. -/
 /-- Once the splice reaches the landing arm with the caller's destinations
 bound, any remaining tick budget yields exactly the caller's continuation
 outcome. This is the terminal step of the spliced run. -/
-public theorem returnPort (before after : Array Value) (p : Fmir.Program)
+public theorem returnPort (before after : Array Value) (p : Fmir.Program) (eargs : List ValId)
     (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
     (vals : List Value) (mem : ByteArray) (bound : St)
     (boundArgs : Smir.bindDsts ⟨before, mem⟩ dsts vals = some bound)
     (fits : Smir.Relocate.fits bound.env.size cont = true)
     (resultRoom : results.all (· < bound.env.size) = true) (past : Array Value) (n : Nat) :
-    Fmir.run (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+    Fmir.run (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
         (n + 1) (p.arms.size + 1) (⟨(bound.env ++ past) ++ after, mem⟩ : St) =
       portBound cont results bound := by
   have sz : bound.env.size = before.size :=
     (bindDsts_size ⟨before, mem⟩ dsts vals bound boundArgs)
   have memEq : bound.mem = mem := bindDsts_mem ⟨before, mem⟩ dsts vals bound boundArgs
-  have h := landingRun p dsts types cont results bound (past ++ after) fits resultRoom n
+  have h := landingRun p eargs dsts types cont results bound (past ++ after) fits resultRoom n
   rw [sz] at h
   rw [← memEq]
   rw [Array.append_assoc]
@@ -1095,7 +1095,7 @@ public theorem returnPort (before after : Array Value) (p : Fmir.Program)
 /-- Every callee `jump` step maps to a spliced step one block further, binding
 the target's parameters inside the private frame. Stated as an equation on the
 spliced step, matching on the same argument binding. -/
-public theorem spliceJump (before after : Array Value) (p : Fmir.Program)
+public theorem spliceJump (before after : Array Value) (p : Fmir.Program) (eargs : List ValId)
     (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
     (good : Good p) (bid : BlockId) (callee next : St) (a : Fmir.Arm)
     (found : p.arms[bid]? = some a)
@@ -1104,7 +1104,7 @@ public theorem spliceJump (before after : Array Value) (p : Fmir.Program)
     (size : callee.env.size = p.nVals)
     (target : BlockId) (jargs : List ValId) (transferEq : a.transfer = .jump target jargs)
     (b : Fmir.Arm) (targetFound : p.arms[target]? = some b) :
-    Fmir.step (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+    Fmir.step (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
         (1 + bid) (Relocate.embed before after callee) =
       match Smir.bindArgs b.params jargs next with
       | some bound => .next (1 + target) (Relocate.embed before after bound)
@@ -1124,7 +1124,7 @@ public theorem spliceJump (before after : Array Value) (p : Fmir.Program)
     exact t
   unfold Fmir.step
   rw [show 1 + bid = bid + 1 from Nat.add_comm 1 bid]
-  rw [armAt p before.size before.size (p.arms.size + 1) [] dsts types cont results bid
+  rw [armAt p before.size before.size (p.arms.size + 1) eargs dsts types cont results bid
     ⟨params, ops, .jump target jargs⟩ found]
   dsimp only
   simp only [shiftArm, shiftTransfer]
@@ -1132,17 +1132,17 @@ public theorem spliceJump (before after : Array Value) (p : Fmir.Program)
   dsimp only [Except.map]
   cases hb : Smir.bindArgs b.params jargs next with
   | none =>
-    exact jumpShiftGenNone before after p (p.arms.size + 1) before.size [] dsts types cont results
+    exact jumpShiftGenNone before after p (p.arms.size + 1) before.size eargs dsts types cont results
       target jargs next b targetFound jroom paramsRoom hb
   | some bound =>
-    exact jumpShiftGen before after p (p.arms.size + 1) before.size [] dsts types cont results
+    exact jumpShiftGen before after p (p.arms.size + 1) before.size eargs dsts types cont results
       target jargs next bound b targetFound jroom paramsRoom hb
 
 
 /-- A callee branch step, as an equation on the spliced step. The spliced
 branch reads the relocated condition and takes the relocated edge, binding the
 target's parameters inside the private frame. -/
-public theorem branchCase (before after : Array Value) (p : Fmir.Program)
+public theorem branchCase (before after : Array Value) (p : Fmir.Program) (eargs : List ValId)
     (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
     (good : Good p) (dst : BlockId) (callee next : St) (a b : Fmir.Arm)
     (found : p.arms[dst]? = some a)
@@ -1154,7 +1154,7 @@ public theorem branchCase (before after : Array Value) (p : Fmir.Program)
     (room : cond < next.env.size)
     (c : UInt32) (read : next.env[cond]? = some (.i32 c))
     (targetFound : p.arms[if (c != 0) = true then yes else no]? = some b) :
-    Fmir.step (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+    Fmir.step (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
         (1 + dst) (Relocate.embed before after callee) =
       match Smir.bindArgs b.params (if (c != 0) = true then ya else na) next with
       | some bound => .next (1 + (if (c != 0) = true then yes else no))
@@ -1180,13 +1180,13 @@ public theorem branchCase (before after : Array Value) (p : Fmir.Program)
   have paramsRoom : (b.params.map Prod.fst).all (· < next.env.size) = true := by
     have t := (good.params _ b targetFound).2
     rw [nextSize, size]; exact t
-  have armEq : (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms[1 + dst]? =
+  have armEq : (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms[1 + dst]? =
       some ⟨params.map (fun q => (before.size + q.1, q.2)),
         ops.map (Smir.Relocate.instr before.size),
         .branch (before.size + cond) (1 + yes) (ya.map (before.size + ·))
           (1 + no) (na.map (before.size + ·))⟩ := by
     rw [show 1 + dst = dst + 1 from Nat.add_comm 1 dst]
-    rw [armAt p before.size before.size (p.arms.size + 1) [] dsts types cont results dst
+    rw [armAt p before.size before.size (p.arms.size + 1) eargs dsts types cont results dst
       ⟨params, ops, .branch cond yes ya no na⟩ found]
     exact congrArg (some ·) (shiftArmBranch before.size (p.arms.size + 1) params ops cond yes no ya na)
   have bodyRun : runInstrsFrom (Relocate.embed before after callee)
@@ -1208,11 +1208,11 @@ public theorem branchCase (before after : Array Value) (p : Fmir.Program)
     simp only [h, ite_true]
     cases hb : Smir.bindArgs b.params ya next with
     | none =>
-      have jn := jumpShiftGenNone before after p (p.arms.size + 1) before.size [] dsts types cont
+      have jn := jumpShiftGenNone before after p (p.arms.size + 1) before.size eargs dsts types cont
         results yes ya next b f yaRoom paramsRoom hb
       rw [jn]
     | some bound =>
-      have js := jumpShiftGen before after p (p.arms.size + 1) before.size [] dsts types cont
+      have js := jumpShiftGen before after p (p.arms.size + 1) before.size eargs dsts types cont
         results yes ya next bound b f yaRoom paramsRoom hb
       rw [js]
   · have z : (c != 0) = false := Bool.eq_false_iff.mpr h
@@ -1220,11 +1220,11 @@ public theorem branchCase (before after : Array Value) (p : Fmir.Program)
     simp only [z, Bool.false_eq_true, ite_false]
     cases hb : Smir.bindArgs b.params na next with
     | none =>
-      have jn := jumpShiftGenNone before after p (p.arms.size + 1) before.size [] dsts types cont
+      have jn := jumpShiftGenNone before after p (p.arms.size + 1) before.size eargs dsts types cont
         results no na next b f naRoom paramsRoom hb
       rw [jn]
     | some bound =>
-      have js := jumpShiftGen before after p (p.arms.size + 1) before.size [] dsts types cont
+      have js := jumpShiftGen before after p (p.arms.size + 1) before.size eargs dsts types cont
         results no na next bound b f naRoom paramsRoom hb
       rw [js]
 
@@ -1232,7 +1232,7 @@ public theorem branchCase (before after : Array Value) (p : Fmir.Program)
 
 /-- A callee switch step, as an equation on the spliced step: the relocated
 targets are indexed by the same scrutinee value. -/
-public theorem selectCase (before after : Array Value) (p : Fmir.Program)
+public theorem selectCase (before after : Array Value) (p : Fmir.Program) (eargs : List ValId)
     (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
     (good : Good p) (dst : BlockId) (callee next : St) (a b : Fmir.Arm)
     (found : p.arms[dst]? = some a)
@@ -1244,7 +1244,7 @@ public theorem selectCase (before after : Array Value) (p : Fmir.Program)
     (room : sel < next.env.size)
     (c : UInt32) (read : next.env[sel]? = some (.i32 c))
     (targetFound : p.arms[targets[c.toNat]?.getD fallback]? = some b) :
-    Fmir.step (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+    Fmir.step (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
         (1 + dst) (Relocate.embed before after callee) =
       match Smir.bindArgs b.params sargs next with
       | some bound => .next (1 + (targets[c.toNat]?.getD fallback))
@@ -1265,13 +1265,13 @@ public theorem selectCase (before after : Array Value) (p : Fmir.Program)
   have paramsRoom : (b.params.map Prod.fst).all (· < next.env.size) = true := by
     have t := (good.params _ b targetFound).2
     rw [nextSize, size]; exact t
-  have armEq : (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms[1 + dst]? =
+  have armEq : (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms[1 + dst]? =
       some ⟨params.map (fun q => (before.size + q.1, q.2)),
         ops.map (Smir.Relocate.instr before.size),
         .select (before.size + sel) (targets.map (1 + ·)) (1 + fallback)
           (sargs.map (before.size + ·))⟩ := by
     rw [show 1 + dst = dst + 1 from Nat.add_comm 1 dst]
-    rw [armAt p before.size before.size (p.arms.size + 1) [] dsts types cont results dst
+    rw [armAt p before.size before.size (p.arms.size + 1) eargs dsts types cont results dst
       ⟨params, ops, .select sel targets fallback sargs⟩ found]
     exact congrArg (some ·) (shiftArmSelect before.size (p.arms.size + 1) params ops sel targets fallback sargs)
   have bodyRun : runInstrsFrom (Relocate.embed before after callee)
@@ -1297,11 +1297,11 @@ public theorem selectCase (before after : Array Value) (p : Fmir.Program)
   simp only [idx]
   cases hb : Smir.bindArgs b.params sargs next with
   | none =>
-    have jn := jumpShiftGenNone before after p (p.arms.size + 1) before.size [] dsts types cont
+    have jn := jumpShiftGenNone before after p (p.arms.size + 1) before.size eargs dsts types cont
       results (targets[c.toNat]?.getD fallback) sargs next b targetFound sargsRoom paramsRoom hb
     rw [jn]
   | some bound =>
-    have js := jumpShiftGen before after p (p.arms.size + 1) before.size [] dsts types cont
+    have js := jumpShiftGen before after p (p.arms.size + 1) before.size eargs dsts types cont
       results (targets[c.toNat]?.getD fallback) sargs next bound b targetFound sargsRoom paramsRoom hb
     rw [js]
 
@@ -1309,7 +1309,7 @@ public theorem selectCase (before after : Array Value) (p : Fmir.Program)
 /-- A callee return diverts to the caller's landing arm, binding the caller's
 destinations from the callee's private result slots. When the result types do
 not match, both programs trap. -/
-public theorem returnCase (before after : Array Value) (p : Fmir.Program)
+public theorem returnCase (before after : Array Value) (p : Fmir.Program) (eargs : List ValId)
     (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
     (good : Good p) (dst : BlockId) (callee next : St) (a : Fmir.Arm)
     (found : p.arms[dst]? = some a)
@@ -1319,7 +1319,7 @@ public theorem returnCase (before after : Array Value) (p : Fmir.Program)
     (vals : List ValId) (transferEq : a.transfer = .ret vals)
     (room : dsts.all (· < before.size) = true)
     (unique : dsts.Nodup) (arity : dsts.length = types.length) :
-    Fmir.step (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+    Fmir.step (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
         (1 + dst) (Relocate.embed before after callee) =
       if (vals.map (fun id => next.env[id]?.getD (.i32 0))).map Value.ty = types then
         match Smir.bindDsts ⟨before, next.mem⟩ dsts
@@ -1336,24 +1336,24 @@ public theorem returnCase (before after : Array Value) (p : Fmir.Program)
     simp only [Fmir.InlineFunc.transferVals] at t
     rw [nextSize, size]
     exact t
-  exact stepShiftRetIte before after p dst callee next ⟨params, ops, .ret vals⟩ found fits ran
+  exact stepShiftRetIte before after p eargs dst callee next ⟨params, ops, .ret vals⟩ found fits ran
     vals rfl dsts types cont results reads room unique arity
 
 
 /-- A callee body that traps makes the spliced step trap identically, for any
 spliced layout. -/
-public theorem trapCase (before after : Array Value) (p : Fmir.Program)
+public theorem trapCase (before after : Array Value) (p : Fmir.Program) (eargs : List ValId)
     (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
     (dst : BlockId) (callee : St) (a : Fmir.Arm)
     (found : p.arms[dst]? = some a)
     (fits : Smir.Relocate.fits callee.env.size a.ops = true) (t : Trap)
     (ran : runInstrsFrom callee a.ops 0 = .error t) :
-    Fmir.step (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+    Fmir.step (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
         (1 + dst) (Relocate.embed before after callee) = .trap t := by
   have body := bodyShift before after callee a fits
   unfold Fmir.step
   rw [show 1 + dst = dst + 1 from Nat.add_comm 1 dst]
-  rw [armAt p before.size before.size (p.arms.size + 1) [] dsts types cont results dst a found]
+  rw [armAt p before.size before.size (p.arms.size + 1) eargs dsts types cont results dst a found]
   obtain ⟨params, ops, transfer⟩ := a
   simp only [shiftArm, body, ran, Except.map]
 
@@ -1387,31 +1387,31 @@ public theorem missingCase (before after : Array Value) (p : Fmir.Program)
 
 /-- The spliced arm at `1 + bid` runs the relocated body and then dispatches
 its relocated transfer. This is the common reduction for every step case. -/
-public theorem spliced_step_arm (before after : Array Value) (p : Fmir.Program)
+public theorem spliced_step_arm (before after : Array Value) (p : Fmir.Program) (eargs : List ValId)
     (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
     (bid : BlockId) (callee next : St) (a : Fmir.Arm)
     (found : p.arms[bid]? = some a)
     (fits : Smir.Relocate.fits callee.env.size a.ops = true)
     (ran : runInstrsFrom callee a.ops 0 = .ok next) :
-    Fmir.step (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+    Fmir.step (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
         (1 + bid) (Relocate.embed before after callee) =
       match (shiftTransfer before.size 1 (p.arms.size + 1) a.transfer) with
-      | .jump dst args => Fmir.jump (emit p before.size before.size (p.arms.size + 1) [] dsts
+      | .jump dst args => Fmir.jump (emit p before.size before.size (p.arms.size + 1) eargs dsts
           types cont results).arms dst args (Relocate.embed before after next)
       | .branch cond yes ya no na =>
         match (Relocate.embed before after next).env[cond]? with
         | some (.i32 c) =>
           if (c != 0) = true then
-            Fmir.jump (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+            Fmir.jump (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
               yes ya (Relocate.embed before after next)
           else
-            Fmir.jump (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+            Fmir.jump (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
               no na (Relocate.embed before after next)
         | _ => .trap .unreachable
       | .select sel targets fallback args =>
         match (Relocate.embed before after next).env[sel]? with
         | some (.i32 c) =>
-          Fmir.jump (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+          Fmir.jump (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
             (targets[c.toNat]?.getD fallback) args (Relocate.embed before after next)
         | _ => .trap .unreachable
       | .selectChecked sel targets args =>
@@ -1419,7 +1419,7 @@ public theorem spliced_step_arm (before after : Array Value) (p : Fmir.Program)
         | some (.i32 c) =>
           match targets[c.toNat]?.getD (.error .undefinedElem) with
           | .ok dst =>
-            Fmir.jump (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+            Fmir.jump (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
               dst args (Relocate.embed before after next)
           | .error reason => .trap reason
         | _ => .trap .unreachable
@@ -1427,7 +1427,7 @@ public theorem spliced_step_arm (before after : Array Value) (p : Fmir.Program)
           (Relocate.embed before after next).env[id]?.getD (.i32 0))) next.mem := by
   unfold Fmir.step
   rw [show 1 + bid = bid + 1 from Nat.add_comm 1 bid]
-  rw [armAt p before.size before.size (p.arms.size + 1) [] dsts types cont results bid a found]
+  rw [armAt p before.size before.size (p.arms.size + 1) eargs dsts types cont results bid a found]
   dsimp only
   simp only [shiftArm]
   rw [bodyShift before after callee a fits, ran]
@@ -1436,7 +1436,7 @@ public theorem spliced_step_arm (before after : Array Value) (p : Fmir.Program)
 
 
 /-- A spliced branch with an unreadable or non-`i32` condition traps. -/
-public theorem branch_bad_read (before after : Array Value) (p : Fmir.Program)
+public theorem branch_bad_read (before after : Array Value) (p : Fmir.Program) (eargs : List ValId)
     (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
     (bid : BlockId) (callee next : St) (a : Fmir.Arm)
     (found : p.arms[bid]? = some a)
@@ -1446,15 +1446,15 @@ public theorem branch_bad_read (before after : Array Value) (p : Fmir.Program)
     (transferEq : a.transfer = .branch cond yes ya no na)
     (room : cond < next.env.size)
     (bad : ∀ c : UInt32, next.env[cond]? ≠ some (.i32 c)) :
-    Fmir.step (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+    Fmir.step (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
         (1 + bid) (Relocate.embed before after callee) = .trap .unreachable := by
-  have h := spliced_step_arm before after p dsts types cont results bid callee next a found fits ran
+  have h := spliced_step_arm before after p eargs dsts types cont results bid callee next a found fits ran
   rw [h, transferEq]
   simp only [shiftTransfer, Relocate.readSlot before after next cond room]
 
 
 /-- A spliced select with an unreadable or non-`i32` scrutinee traps. -/
-public theorem select_bad_read (before after : Array Value) (p : Fmir.Program)
+public theorem select_bad_read (before after : Array Value) (p : Fmir.Program) (eargs : List ValId)
     (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
     (bid : BlockId) (callee next : St) (a : Fmir.Arm)
     (found : p.arms[bid]? = some a)
@@ -1464,9 +1464,9 @@ public theorem select_bad_read (before after : Array Value) (p : Fmir.Program)
     (transferEq : a.transfer = .select sel targets fallback sargs)
     (room : sel < next.env.size)
     (bad : ∀ c : UInt32, next.env[sel]? ≠ some (.i32 c)) :
-    Fmir.step (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+    Fmir.step (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
         (1 + bid) (Relocate.embed before after callee) = .trap .unreachable := by
-  have h := spliced_step_arm before after p dsts types cont results bid callee next a found fits ran
+  have h := spliced_step_arm before after p eargs dsts types cont results bid callee next a found fits ran
   rw [h, transferEq]
   simp only [shiftTransfer, Relocate.readSlot before after next sel room]
 
@@ -1485,7 +1485,7 @@ both the source call and the spliced landing arm perform. -/
 /-- A `Good` callee whose edges stay inside its own CFG splices into the caller.
 A callee timeout or trap is reproduced at the same tick count; a callee return
 becomes the caller's continuation result one tick later, for the landing arm. -/
-public theorem splicedAgrees (before after : Array Value) (p : Fmir.Program)
+public theorem splicedAgrees (before after : Array Value) (p : Fmir.Program) (eargs : List ValId)
     (dsts : List ValId) (types : List Ty) (cont : Array Instr) (results : List ValId)
     (good : Good p) (callee : St) (size : callee.env.size = p.nVals)
     (dstRoom : dsts.all (· < before.size) = true)
@@ -1499,13 +1499,13 @@ public theorem splicedAgrees (before after : Array Value) (p : Fmir.Program)
     (k : Nat) (bid : BlockId) (hbound : bid < p.arms.size) :
     (match Fmir.run p.arms k bid callee with
      | .timeout =>
-       Fmir.run (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+       Fmir.run (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
            k (1 + bid) (Relocate.embed before after callee) = .timeout
      | .trap t =>
-       Fmir.run (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+       Fmir.run (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
            k (1 + bid) (Relocate.embed before after callee) = .trap t
      | .ret vals mem =>
-       Fmir.run (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
+       Fmir.run (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
            (k + 1) (1 + bid) (Relocate.embed before after callee) =
          portRet before dsts types cont results vals mem
      | .ok _ => True) := by
@@ -1523,7 +1523,7 @@ public theorem splicedAgrees (before after : Array Value) (p : Fmir.Program)
         simp only [found, body]
       rw [calleeTrap]
       simp only
-      have sp := trapCase before after p dsts types cont results bid callee p.arms[bid] found
+      have sp := trapCase before after p eargs dsts types cont results bid callee p.arms[bid] found
         fits t body
       unfold Fmir.run
       rw [sp]
@@ -1536,7 +1536,7 @@ public theorem splicedAgrees (before after : Array Value) (p : Fmir.Program)
           simp only [transferTargets, List.all_cons, Bool.and_eq_true] at tin
           exact decide_eq_true_eq.mp tin.1
         have tfound : p.arms[target]? = some p.arms[target] := Array.getElem?_eq_getElem tb
-        have sp := spliceJump before after p dsts types cont results good bid callee next
+        have sp := spliceJump before after p eargs dsts types cont results good bid callee next
           p.arms[bid] found fits body size target jargs tr p.arms[target] tfound
         have calleeRun : Fmir.run p.arms (k + 1) bid callee =
             match Smir.bindArgs p.arms[target].params jargs next with
@@ -1586,7 +1586,7 @@ public theorem splicedAgrees (before after : Array Value) (p : Fmir.Program)
             simp only [found, body, tr, read]
           rw [calleeRun]
           simp only
-          have sp := branch_bad_read before after p dsts types cont results bid callee next
+          have sp := branch_bad_read before after p eargs dsts types cont results bid callee next
             p.arms[bid] found fits body cond yes no ya na tr condRoom (by
               intro c h
               rw [h] at read
@@ -1603,7 +1603,7 @@ public theorem splicedAgrees (before after : Array Value) (p : Fmir.Program)
                 simp only [z, Bool.false_eq_true, ite_false]; exact bothBound.2
             obtain ⟨b, tfound⟩ : ∃ b, p.arms[if (c != 0) = true then yes else no]? = some b := by
               exact ⟨_, Array.getElem?_eq_getElem whichBound⟩
-            have sp := branchCase before after p dsts types cont results good bid callee next
+            have sp := branchCase before after p eargs dsts types cont results good bid callee next
               p.arms[bid] b found fits body size cond yes no ya na tr condRoom c read tfound
             have calleeRun : Fmir.run p.arms (k + 1) bid callee =
                 match Smir.bindArgs b.params (if (c != 0) = true then ya else na) next with
@@ -1646,7 +1646,7 @@ public theorem splicedAgrees (before after : Array Value) (p : Fmir.Program)
               simp only [found, body, tr, read]
             rw [calleeRun]
             simp only
-            have sp := branch_bad_read before after p dsts types cont results bid callee next
+            have sp := branch_bad_read before after p eargs dsts types cont results bid callee next
               p.arms[bid] found fits body cond yes no ya na tr condRoom (by
                 intro c h
                 rw [h] at read
@@ -1670,7 +1670,7 @@ public theorem splicedAgrees (before after : Array Value) (p : Fmir.Program)
             simp only [found, body, tr, read]
           rw [calleeRun]
           simp only
-          have sp := select_bad_read before after p dsts types cont results bid callee next
+          have sp := select_bad_read before after p eargs dsts types cont results bid callee next
             p.arms[bid] found fits body sel targets fallback sargs tr selRoom (by
               intro c h
               rw [h] at read
@@ -1701,7 +1701,7 @@ public theorem splicedAgrees (before after : Array Value) (p : Fmir.Program)
                     exact List.mem_of_getElem (Array.getElem?_eq_some_iff.mp h).2))
             obtain ⟨b, tfound⟩ : ∃ b, p.arms[targets[c.toNat]?.getD fallback]? = some b := by
               exact ⟨_, Array.getElem?_eq_getElem whichBound⟩
-            have sp := selectCase before after p dsts types cont results good bid callee next
+            have sp := selectCase before after p eargs dsts types cont results good bid callee next
               p.arms[bid] b found fits body size sel targets fallback sargs tr selRoom c read tfound
             have calleeRun : Fmir.run p.arms (k + 1) bid callee =
                 match Smir.bindArgs b.params sargs next with
@@ -1734,7 +1734,7 @@ public theorem splicedAgrees (before after : Array Value) (p : Fmir.Program)
               simp only [found, body, tr, read]
             rw [calleeRun]
             simp only
-            have sp := select_bad_read before after p dsts types cont results bid callee next
+            have sp := select_bad_read before after p eargs dsts types cont results bid callee next
               p.arms[bid] found fits body sel targets fallback sargs tr selRoom (by
                 intro c h
                 rw [h] at read
@@ -1750,7 +1750,7 @@ public theorem splicedAgrees (before after : Array Value) (p : Fmir.Program)
           simp only [found, body, tr]
         rw [calleeRun]
         simp only
-        have sp := returnCase before after p dsts types cont results good bid callee next
+        have sp := returnCase before after p eargs dsts types cont results good bid callee next
           p.arms[bid] found fits body size vals tr dstRoom unique arity
         have nextSize := Relocate.runInstrs_size p.arms[bid].ops callee next body
         by_cases typed : (vals.map (fun id => next.env[id]?.getD (.i32 0))).map Value.ty = types
@@ -1767,7 +1767,7 @@ public theorem splicedAgrees (before after : Array Value) (p : Fmir.Program)
               (vals.map (fun id => next.env[id]?.getD (.i32 0))) bound hb
             have bmem := bindDsts_mem ⟨before, next.mem⟩ dsts
               (vals.map (fun id => next.env[id]?.getD (.i32 0))) bound hb
-            have port := returnPort before after p dsts types cont results
+            have port := returnPort before after p eargs dsts types cont results
               (vals.map (fun id => next.env[id]?.getD (.i32 0))) next.mem bound hb
               (by rw [bsize]; exact contFits)
               (by rw [bsize]; exact resultRoom) next.env k
