@@ -99,7 +99,12 @@ needed at one budget only — the callee's own `k`, on which the theorem's
 statement already fixes it. `lower_run_gen` states the same composition at the
 run level from an arbitrary caller prefix `frame` and an arbitrary *call* block
 id (not necessarily block 0), matching `Smir.execBlock` rather than
-`Smir.execFunc`; `lower_exec_gen` is derived from it. Correspondingly the
+`Smir.execFunc`; `lower_exec_gen` is derived from it. The static typing side
+condition is dropped: `lower_run_gen_untyped`, `lower_exec_gen_untyped` and the
+recognizer capstones (`lower_exec_of_lower`, `lower_exec_of_acyclic`) need only
+the callee-settlement condition, because both sides trap `.unreachable` on a
+runtime argument type mismatch (SMIR's `execCall` guard vs FMIR's dispatch
+`bindArgs`). Correspondingly the
 recognizer accepts any caller whose block 0 is an empty-bodied direct call to a
 call-free callee and whose continuation block (whatever its id) has no
 parameters and returns. The recognizer also refuses unresolved call graphs: any inspected site has a
