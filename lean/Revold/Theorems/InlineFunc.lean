@@ -1496,7 +1496,7 @@ public theorem splicedAgrees (before after : Array Value) (p : Fmir.Program)
       (transferTargets a.transfer).all (· < p.arms.size) = true)
     (noChecked : ∀ (i : Nat) (a : Fmir.Arm), p.arms[i]? = some a →
       ∀ sel tgts sargs, a.transfer ≠ .selectChecked sel tgts sargs)
-    (k : Nat) (bid : BlockId) (hbound : bid < p.arms.size) (hsize : callee.env.size = before.size) :
+    (k : Nat) (bid : BlockId) (hbound : bid < p.arms.size) :
     (match Fmir.run p.arms k bid callee with
      | .timeout =>
        Fmir.run (emit p before.size before.size (p.arms.size + 1) [] dsts types cont results).arms
@@ -1561,8 +1561,7 @@ public theorem splicedAgrees (before after : Array Value) (p : Fmir.Program)
           have ns := bindArgs_size p.arms[target].params jargs next bound hb
           have nextSize := Relocate.runInstrs_size p.arms[bid].ops callee next body
           have boundSize : bound.env.size = p.nVals := by rw [ns, nextSize, size]
-          have boundFrame : bound.env.size = before.size := by rw [ns, nextSize, hsize]
-          have ihb := ih bound boundSize target tb boundFrame
+          have ihb := ih bound boundSize target tb
           simp only [Fmir.run, sp, hb]
           exact ihb
       | branch cond yes ya no na =>
@@ -1638,8 +1637,7 @@ public theorem splicedAgrees (before after : Array Value) (p : Fmir.Program)
               simp only [calleeRun, hb]
               have ns := bindArgs_size _ _ next bound hb
               have boundSize : bound.env.size = p.nVals := by rw [ns, nextSize, size]
-              have boundFrame : bound.env.size = before.size := by rw [ns, nextSize, hsize]
-              have ihb := ih bound boundSize _ whichBound boundFrame
+              have ihb := ih bound boundSize _ whichBound
               simp only [Fmir.run, sp, hb]
               exact ihb
           | _ =>
@@ -1727,8 +1725,7 @@ public theorem splicedAgrees (before after : Array Value) (p : Fmir.Program)
               simp only [calleeRun, hb]
               have ns := bindArgs_size _ _ next bound hb
               have boundSize : bound.env.size = p.nVals := by rw [ns, nextSize, size]
-              have boundFrame : bound.env.size = before.size := by rw [ns, nextSize, hsize]
-              have ihb := ih bound boundSize _ whichBound boundFrame
+              have ihb := ih bound boundSize _ whichBound
               simp only [Fmir.run, sp, hb]
               exact ihb
           | _ =>
