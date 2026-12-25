@@ -2504,11 +2504,10 @@ public theorem lower_exec_gen (funcs : Array Func) (fid : FuncId) (site : Site)
     (checked : site.check = true)
     (caller : Func) (hcaller : funcs[fid]? = some caller)
     (calleeFunc : Func) (target : FuncId) (hcal : funcs[target]? = some calleeFunc)
-    (entryEq : site.callee.entry = calleeFunc.entry)
     (nvalsEq : site.callee.nVals = calleeFunc.nVals)
-    (sim : ∀ (frame : St) (m : Nat) (bid : BlockId),
-      Fmir.run site.callee.arms m bid frame =
-        Smir.execBlock calleeFunc.blocks funcs (2 * m) bid frame)
+    (sim : ∀ (frame : St) (m : Nat),
+      Fmir.run site.callee.arms m site.callee.entry frame =
+        Smir.execBlock calleeFunc.blocks funcs (2 * m) calleeFunc.entry frame)
     (paramAgree : site.paramTypes = calleeFunc.signature.params)
     (resAgree : site.resultTypes = calleeFunc.signature.results)
     (slotAgree : site.callerSlots = caller.nVals)
@@ -2567,7 +2566,7 @@ public theorem lower_exec_gen (funcs : Array Func) (fid : FuncId) (site : Site)
     rw [valsForm, typed, paramAgree]
   simp only [Smir.callArgs, readOK, guardRoom, List.size_toArray, guardTyped, true_and]
   -- SMIR's callee run is the FMIR run (`sim`)
-  rw [← sim (Smir.mkFrame calleeFunc vals.toArray mem) k calleeFunc.entry]
+  rw [← sim (Smir.mkFrame calleeFunc vals.toArray mem) k]
   -- FMIR side: unfold exec, bridge the initial state to the embedded form
   have emitNVals : site.program.nVals = caller.nVals + site.callee.nVals := by
     unfold Site.program Fmir.InlineFunc.emit
@@ -2688,8 +2687,7 @@ public theorem lower_exec_gen (funcs : Array Func) (fid : FuncId) (site : Site)
       rwa [← beforeSz] at h)
     (good_of_check site checked).2
     k site.callee.entry ebound
-  -- put the goal into the emit form and align the entry index
-  rw [← entryEq]
+  -- put the goal into the emit form
   rw [progIs]
   simp only [ite_true]
   -- case on the callee's run at budget k
@@ -2783,9 +2781,10 @@ public theorem lower_exec (funcs : Array Func) (fid : FuncId) (site : Site)
     Fmir.exec site.program (k + 2) args mem =
       Smir.execFunc funcs fid (2 * k + 2) args mem :=
   lower_exec_gen funcs fid site checked caller hcaller calleeFunc target hcal
-    (lower_shape calleeFunc site.callee lowered).1
     (lower_shape calleeFunc site.callee lowered).2.1
-    (calleeAgrees funcs calleeFunc site.callee lowered)
+    (fun frame m => by
+      rw [calleeAgrees funcs calleeFunc site.callee lowered frame m site.callee.entry]
+      rw [(lower_shape calleeFunc site.callee lowered).1])
     paramAgree resAgree slotAgree callBlock contBlock contId b0 contFound callTerm contTerm
     shape contBody k args mem fit frameRoom typed finishes
 /-- The recognizer-level capstone: whenever the recognizer accepts a caller
