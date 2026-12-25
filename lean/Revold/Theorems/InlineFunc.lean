@@ -2494,10 +2494,231 @@ public theorem calleeAgrees (funcs : Array Func) (calleeFunc : Func) (p : Fmir.P
   rw [harms]
   exact Flatten.run_agrees calleeFunc.blocks funcs checked k bid frame
 
-/-- Generalized call-site composition: the callee's FMIR program only needs to
-simulate SMIR's `execBlock` (same entry, same slot count), not be literally the
-`FromSmir` image. This lets an already-verified spliced program serve as the
-callee of a further splice (dependency-order inlining). -/
+/-- FMIR runs never produce an intermediate `.ok` state. -/
+public theorem fmir_noOk (arms : Array Fmir.Arm) (n : Nat) :
+    ∀ (pc : BlockId) (st : St) (r : Res), Fmir.run arms n pc st = r → ∀ s, r ≠ .ok s := by
+  induction n with
+  | zero =>
+    intro pc st r h s hc
+    rw [Fmir.run] at h
+    rw [← h] at hc
+    cases hc
+  | succ n ih =>
+    intro pc st r h s hc
+    rw [Fmir.run] at h
+    cases hs : Fmir.step arms pc st with
+    | next dst next =>
+      rw [hs] at h
+      exact ih dst next r h s hc
+    | ret vals m =>
+      rw [hs] at h
+      rw [← h] at hc
+      cases hc
+    | trap t =>
+      rw [hs] at h
+      rw [← h] at hc
+      cases hc
+
+/-- Frame-general, run-level call-inlining composition. Instead of comparing
+whole `Fmir.exec` against `Smir.execFunc`, this starts from an arbitrary caller
+prefix `frame` of the caller's slot count and compares the spliced program's
+*run* from arm 0 against SMIR's `execBlock` of the caller's entry block. An
+already-spliced program can be verified at this level and then serve as a
+callee in a further splice. -/
+public theorem lower_run_gen (funcs : Array Func) (site : Site)
+    (checked : site.check = true)
+    (caller : Func)
+    (calleeFunc : Func) (target : FuncId) (hcal : funcs[target]? = some calleeFunc)
+    (nvalsEq : site.callee.nVals = calleeFunc.nVals)
+    (sim : ∀ (frame : St) (m : Nat),
+      Fmir.run site.callee.arms m site.callee.entry frame =
+        Smir.execBlock calleeFunc.blocks funcs (2 * m) calleeFunc.entry frame)
+    (paramAgree : site.paramTypes = calleeFunc.signature.params)
+    (resAgree : site.resultTypes = calleeFunc.signature.results)
+    (slotAgree : site.callerSlots = caller.nVals)
+    (callBlock contBlock : Block) (contId : BlockId)
+    (b0 : caller.blocks[0]? = some callBlock)
+    (contFound : caller.blocks[contId]? = some contBlock)
+    (callTerm : callBlock.term = .call target site.args site.dsts contId [])
+    (contTerm : contBlock.term = .ret site.results)
+    (shape : caller.entry = 0 ∧ callBlock.body = #[] ∧ contBlock.params = [])
+    (contBody : contBlock.body = site.continuationOps)
+    (frame : Array Value) (frameSize : frame.size = caller.nVals) (mem : ByteArray)
+    (k : Nat)
+    (frameRoom : site.args.all (· < frame.size) = true)
+    (typed : (site.args.map (fun id =>
+        (frame[id]?).getD (Value.i32 0))).map Value.ty = site.paramTypes)
+    (finishes : Fmir.run site.callee.arms k site.callee.entry
+      (Smir.mkFrame calleeFunc
+        (site.args.map (fun id =>
+          (frame[id]?).getD (Value.i32 0))).toArray mem) ≠ .timeout) :
+    Fmir.run site.program.arms (k + 2) site.program.entry
+        (Relocate.embed frame #[] (Smir.mkFrame calleeFunc #[] mem)) =
+      Smir.execBlock caller.blocks funcs (2 * k + 2) caller.entry ⟨frame, mem⟩ := by
+  -- the entry block lookup and its empty body
+  have entryBlock : caller.blocks[caller.entry]? = some callBlock := by
+    rw [shape.1]; exact b0
+  have bodyRun : StraightLine.execFrom ⟨frame, mem⟩
+      callBlock.body.toList = .ok ⟨frame, mem⟩ := by
+    rw [shape.2.1]
+    rfl
+  rw [Cfg.execBlock_unfold caller.blocks funcs caller.entry
+    ⟨frame, mem⟩ callBlock entryBlock (2 * k + 1), bodyRun]
+  rw [callTerm]
+  simp only
+  rw [Smir.execTerm.eq_def]
+  simp only [Smir.execCall, hcal]
+  -- the call arguments read successfully: every site arg is a caller slot
+  have envLen : frame.size = caller.nVals := frameSize
+  have readRoom : site.args.all (· < frame.size) = true := frameRoom
+  obtain ⟨vals, readOK, lenOK⟩ := Revold.Theorems.InlineLeaf.read_call ⟨frame, mem⟩ site.args readRoom
+  -- the execCall guards, stated on the List before the valsForm rewrite
+  have valsForm : vals = site.args.map (fun id =>
+      (frame[id]?).getD (Value.i32 0)) :=
+    Revold.Theorems.InlineLeaf.mapM_getD _ _ _ _ readOK
+  rw [valsForm] at lenOK
+  -- the guards, stated on the mapM witness `vals` that the reduced goal binds
+  have guardRoom : vals.length ≤ calleeFunc.nVals := by
+    rw [valsForm, lenOK]
+    have h := (checkedSite site checked).arity.2
+    rw [← (checkedSite site checked).arity.1] at h
+    rw [nvalsEq] at h
+    exact h
+  have guardTyped : vals.map Value.ty = calleeFunc.signature.params := by
+    rw [valsForm, typed, paramAgree]
+  simp only [Smir.callArgs, readOK, guardRoom, List.size_toArray, guardTyped, true_and]
+  -- SMIR's callee run is the FMIR run (`sim`)
+  rw [← sim (Smir.mkFrame calleeFunc vals.toArray mem) k]
+  -- the dispatch tick
+  have ebound := entry_bound_of_check site checked
+  have entryArm : site.callee.arms[site.callee.entry]? =
+      some site.callee.arms[site.callee.entry] := Array.getElem?_eq_getElem ebound
+  have frameSz : (Smir.mkFrame calleeFunc #[] mem).env.size = site.callee.nVals := by
+    rw [nvalsEq]
+    exact Revold.Theorems.InlineLeaf.frame_size calleeFunc #[] mem
+  have step := dispatchStep site checked frame
+    (Smir.mkFrame calleeFunc #[] mem) (by rw [frameSize, ← slotAgree])
+    frameSz vals (by
+      have h : site.args.map (fun id => frame[id]?.getD (Value.i32 0)) = vals :=
+        valsForm.symm
+      simp [h]) (by rw [valsForm]; exact typed)
+  obtain ⟨bound, hstep, hbind, hsize⟩ := step
+  -- the spliced run at k+2 from arm 0: one dispatch tick then k+1
+  show Fmir.run site.program.arms ((k + 1) + 1) 0
+      (Relocate.embed frame #[] (Smir.mkFrame calleeFunc #[] mem)) = _
+  rw [Fmir.run.eq_def]
+  dsimp only
+  show (match Fmir.step site.program.arms 0 _ with
+        | .next dst next => Fmir.run site.program.arms (k + 1) dst next
+        | .ret v m => .ret v m
+        | .trap reason => .trap reason) = _
+  rw [hstep]
+  simp only
+  -- the bound state is the mkFrame frame for vals
+  have lenVals : vals.length = site.args.length := by
+    rw [valsForm]; exact lenOK
+  have hinit := Revold.Theorems.InlineLeaf.bindFrame_init calleeFunc vals mem guardRoom
+  rw [lenVals] at hinit
+  rw [hbind] at hinit
+  have hboundEq : bound = Smir.mkFrame calleeFunc vals.toArray mem :=
+    Option.some.inj hinit
+  rw [hboundEq]
+  -- the spliced program is the emit of the site, with the caller env as prefix
+  have progIs : site.program = emit site.callee site.callerSlots site.callerSlots
+      (1 + site.callee.arms.size) site.args site.dsts site.resultTypes
+      site.continuationOps site.results := rfl
+  have beforeSz : frame.size = site.callerSlots := by
+    rw [frameSize, ← slotAgree]
+  -- splicedAgrees at the callee entry
+  have agrees := splicedAgrees frame #[] site.callee
+    site.args site.dsts site.resultTypes site.continuationOps site.results
+    (good_of_check site checked).1
+    (Smir.mkFrame calleeFunc vals.toArray mem)
+    (by
+      rw [Revold.Theorems.InlineLeaf.frame_size]
+      exact nvalsEq.symm)
+    (by
+      have h := (checkedSite site checked).dstRoom
+      rwa [← beforeSz] at h)
+    (checkedSite site checked).unique.1
+    (checkedSite site checked).unique.2
+    (by
+      have h := (checkedSite site checked).contFits
+      rwa [← beforeSz] at h)
+    (by
+      have h := (checkedSite site checked).resultRoom
+      rwa [← beforeSz] at h)
+    (good_of_check site checked).2
+    k site.callee.entry ebound
+  -- case on the callee's run at budget k
+  cases calleeRun : Fmir.run site.callee.arms k site.callee.entry
+      (Smir.mkFrame calleeFunc vals.toArray mem) with
+  | timeout =>
+    -- excluded by `finishes` (stated in the expanded map form)
+    have fin2 : Fmir.run site.callee.arms k site.callee.entry
+        (Smir.mkFrame calleeFunc vals.toArray mem) ≠ .timeout := by
+      simpa [valsForm] using finishes
+    exact absurd calleeRun fin2
+  | trap t =>
+    simp only [calleeRun] at agrees ⊢
+    rw [progIs, ← beforeSz]
+    simp only [ite_true]
+    rw [show site.callee.arms.size + 1 = 1 + site.callee.arms.size from Nat.add_comm ..] at agrees
+    -- the splice traps within k ticks; an extra tick keeps the trap
+    have sticky := run_sticky (emit site.callee frame.size
+      frame.size (1 + site.callee.arms.size) site.args site.dsts
+      site.resultTypes site.continuationOps site.results).arms (.trap t)
+      (by intro h; cases h) k (k + 1) (1 + site.callee.entry)
+      (Relocate.embed frame #[] (Smir.mkFrame calleeFunc vals.toArray mem))
+      (Nat.le_succ k) agrees
+    rw [sticky]
+  | ret results mem' =>
+    simp only [calleeRun] at agrees ⊢
+    rw [progIs, ← beforeSz]
+    simp only [ite_true]
+    rw [show site.callee.arms.size + 1 = 1 + site.callee.arms.size from Nat.add_comm ..] at agrees
+    rw [agrees]
+    -- the result types agree by the site's signature facts
+    have resEq : calleeFunc.signature.results = site.resultTypes := resAgree.symm
+    rw [resEq]
+    unfold portRet portBound
+    by_cases typedRes : results.map Value.ty = site.resultTypes
+    · rw [ite_eq_left typedRes, ite_eq_left typedRes]
+      cases hbd : Smir.bindDsts ⟨frame, mem'⟩ site.dsts results with
+      | none => rfl
+      | some bnd =>
+        dsimp only
+        -- the continuation block binds no parameters
+        have paramsNil : Smir.bindParams caller.blocks contId [] bnd = some bnd :=
+          Cfg.bindParams_nil caller.blocks contId bnd contBlock contFound shape.2.2
+        rw [paramsNil]
+        simp only
+        -- the continuation is the ret block: execBlock at 2k = runInstrs + ret
+        have kpos : 0 < k := by
+          cases k with
+          | zero =>
+            simp only [Fmir.run] at calleeRun
+            exact absurd calleeRun (by intro h; cases h)
+          | succ _ => exact Nat.succ_pos _
+        obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
+        have fuelEq : (2 : Nat) * (k' + 1) = 2 * k' + 2 := by omega
+        rw [fuelEq]
+        rw [Revold.Theorems.InlineLeaf.finish_exec caller.blocks funcs contId bnd contBlock
+          contFound site.results contTerm (2 * k')]
+        rw [← contBody]
+        rfl
+    · rw [ite_eq_right typedRes, ite_eq_right typedRes]
+  | ok st =>
+    exact absurd calleeRun (fmir_noOk _ _ _ _ _ rfl st)
+
+
+
+
+
+/-- Generalized whole-function call-site composition, derived from the
+frame-general run-level `lower_run_gen`: the callee's FMIR program only needs
+to simulate SMIR's `execBlock` (same entry, same slot count), not be literally
+the `FromSmir` image. -/
 public theorem lower_exec_gen (funcs : Array Func) (fid : FuncId) (site : Site)
     (checked : site.check = true)
     (caller : Func) (hcaller : funcs[fid]? = some caller)
@@ -2528,66 +2749,13 @@ public theorem lower_exec_gen (funcs : Array Func) (fid : FuncId) (site : Site)
     Fmir.exec site.program (k + 2) args mem =
       Smir.execFunc funcs fid (2 * k + 2) args mem := by
   rw [Func.execFunc_entry funcs fid caller (2 * k + 2) args mem hcaller]
-  -- the entry block lookup and its empty body
-  have entryBlock : caller.blocks[caller.entry]? = some callBlock := by
-    rw [shape.1]; exact b0
-  have bodyRun : StraightLine.execFrom ⟨Func.entryEnv caller args, mem⟩
-      callBlock.body.toList = .ok ⟨Func.entryEnv caller args, mem⟩ := by
-    rw [shape.2.1]
-    rfl
-  rw [Cfg.execBlock_unfold caller.blocks funcs caller.entry
-    ⟨Func.entryEnv caller args, mem⟩ callBlock entryBlock (2 * k + 1), bodyRun]
-  rw [callTerm]
-  simp only
-  rw [Smir.execTerm.eq_def]
-  simp only [Smir.execCall, hcal]
-  -- the call arguments read successfully: every site arg is a caller slot
-  have envLen : (Func.entryEnv caller args).size = caller.nVals :=
-    Func.entryEnv_length caller args
-  have readRoom : site.args.all (· < (Func.entryEnv caller args).size) = true := by
-    rw [envLen]; exact frameRoom
-  obtain ⟨vals, readOK, lenOK⟩ := Revold.Theorems.InlineLeaf.read_call ⟨Func.entryEnv caller args, mem⟩ site.args readRoom
-  -- the execCall guards, stated on the List before the valsForm rewrite
-  have valsForm : vals = site.args.map (fun id =>
-      ((Func.entryEnv caller args)[id]?).getD (Value.i32 0)) :=
-    Revold.Theorems.InlineLeaf.mapM_getD _ _ _ _ readOK
-  rw [valsForm] at lenOK
-  -- the guards, stated on the mapM witness `vals` that the reduced goal binds
-  have guardRoom : vals.length ≤ calleeFunc.nVals := by
-    rw [valsForm, lenOK]
-    have h := (checkedSite site checked).arity.2
-    rw [← (checkedSite site checked).arity.1] at h
-    rw [nvalsEq] at h
-    exact h
-  have guardTyped : vals.map Value.ty = calleeFunc.signature.params := by
-    rw [valsForm, typed, paramAgree]
-  simp only [Smir.callArgs, readOK, guardRoom, List.size_toArray, guardTyped, true_and]
-  -- SMIR's callee run is the FMIR run (`sim`)
-  rw [← sim (Smir.mkFrame calleeFunc vals.toArray mem) k]
-  -- FMIR side: unfold exec, bridge the initial state to the embedded form
+  -- the spliced entry state is the caller prefix with a fresh callee frame
   have emitNVals : site.program.nVals = caller.nVals + site.callee.nVals := by
     unfold Site.program Fmir.InlineFunc.emit
     rw [slotAgree]
   have mkFrameNil : (Smir.mkFrame calleeFunc #[] mem).env =
       Revold.Theorems.InlineLeaf.zeros calleeFunc.nVals := by
     simp [Smir.mkFrame, Revold.Theorems.InlineLeaf.zeros]
-  have initSplit : (List.range args.length).foldl (fun e i => e.set! i args[i]!)
-      (Revold.Theorems.InlineLeaf.zeros (caller.nVals + site.callee.nVals)) =
-      Func.entryEnv caller args ++ (Smir.mkFrame calleeFunc #[] mem).env := by
-    rw [nvalsEq, Revold.Theorems.InlineLeaf.zeros_add,
-      Revold.Theorems.InlineLeaf.append_arg_writes
-        (Revold.Theorems.InlineLeaf.zeros caller.nVals)
-        (Revold.Theorems.InlineLeaf.zeros calleeFunc.nVals)
-        args (List.range args.length) (by
-        intro i hi
-        rw [Revold.Theorems.InlineLeaf.zeros_size]
-        have h : i < caller.nVals := Nat.lt_of_lt_of_le (List.mem_range.mp hi) fit
-        exact h)]
-    rw [mkFrameNil]
-    rfl
-  unfold Fmir.exec
-  rw [emitNVals]
-  dsimp only
   have envEq : List.foldl (fun e i => e.set! i args[i]!)
       (List.replicate (caller.nVals + site.callee.nVals) (Value.i32 0)).toArray
       (List.range args.length)
@@ -2604,149 +2772,31 @@ public theorem lower_exec_gen (funcs : Array Func) (fid : FuncId) (site : Site)
         exact Nat.lt_of_lt_of_le (List.mem_range.mp hi) fit)]
     rw [mkFrameNil]
     rfl
-  rw [envEq]
-  have initIs : (⟨Func.entryEnv caller args ++ (Smir.mkFrame calleeFunc #[] mem).env, mem⟩ : St)
+  have initIs : (⟨Func.entryEnv caller args ++ (Smir.mkFrame calleeFunc #[] mem).env,
+      mem⟩ : St)
       = Relocate.embed (Func.entryEnv caller args) #[] (Smir.mkFrame calleeFunc #[] mem) := by
     unfold Relocate.embed
     rfl
-  rw [initIs]
-  -- FMIR never produces .ok
-  have noOk : ∀ (arms : Array Fmir.Arm) (n pc st) (r : Smir.Res),
-      Fmir.run arms n pc st = r → ∀ s, r ≠ .ok s := by
-    intro arms n
-    induction n with
-    | zero => intro pc st r h; simp only [Fmir.run] at h; subst h; intro s hc; cases hc
-    | succ n ih =>
-      intro pc st r h
-      unfold Fmir.run at h
-      cases hs : Fmir.step arms pc st with
-      | next dst next => rw [hs] at h; exact ih dst next r h
-      | ret vals m => rw [hs] at h; subst h; intro s hc; cases hc
-      | trap t => rw [hs] at h; subst h; intro s hc; cases hc
-  -- the dispatch tick
-  have ebound := entry_bound_of_check site checked
-  have entryArm : site.callee.arms[site.callee.entry]? =
-      some site.callee.arms[site.callee.entry] := Array.getElem?_eq_getElem ebound
-  have frameSz : (Smir.mkFrame calleeFunc #[] mem).env.size = site.callee.nVals := by
-    rw [nvalsEq]
-    exact Revold.Theorems.InlineLeaf.frame_size calleeFunc #[] mem
-  have step := dispatchStep site checked (Func.entryEnv caller args)
-    (Smir.mkFrame calleeFunc #[] mem) (by rw [Func.entryEnv_length, ← slotAgree])
-    frameSz vals (by
-      have h : site.args.map (fun id => (Func.entryEnv caller args)[id]?.getD (Value.i32 0)) = vals :=
-        valsForm.symm
-      simp [h]) (by rw [valsForm]; exact typed)
-  obtain ⟨bound, hstep, hbind, hsize⟩ := step
-  -- Fmir.run at k+2 from arm 0 = one dispatch step then k+1
-  show Fmir.run site.program.arms ((k + 1) + 1) site.program.entry
-      (Relocate.embed (Func.entryEnv caller args) #[] (Smir.mkFrame calleeFunc #[] mem)) = _
-  rw [Fmir.run.eq_def]
-  dsimp only
-  show (match Fmir.step site.program.arms 0 _ with
-        | .next dst next => Fmir.run site.program.arms (k + 1) dst next
-        | .ret v m => .ret v m
-        | .trap reason => .trap reason) = _
-  rw [hstep]
-  simp only
-  -- the bound state is the mkFrame frame for vals
-  have lenVals : vals.length = site.args.length := by
-    rw [valsForm]; exact lenOK
-  have hinit := Revold.Theorems.InlineLeaf.bindFrame_init calleeFunc vals mem guardRoom
-  rw [lenVals] at hinit
-  rw [hbind] at hinit
-  have hboundEq : bound = Smir.mkFrame calleeFunc vals.toArray mem :=
-    Option.some.inj hinit
-  rw [hboundEq]
-  -- the spliced program is the emit of the site, with the caller env as prefix
-  have progIs : site.program = emit site.callee site.callerSlots site.callerSlots
-      (1 + site.callee.arms.size) site.args site.dsts site.resultTypes
-      site.continuationOps site.results := rfl
-  have beforeSz : (Func.entryEnv caller args).size = site.callerSlots := by
-    rw [Func.entryEnv_length, ← slotAgree]
-  -- splicedAgrees at the callee entry
-  have agrees := splicedAgrees (Func.entryEnv caller args) #[] site.callee
-    site.args site.dsts site.resultTypes site.continuationOps site.results
-    (good_of_check site checked).1
-    (Smir.mkFrame calleeFunc vals.toArray mem)
-    (by
-      rw [Revold.Theorems.InlineLeaf.frame_size]
-      exact nvalsEq.symm)
-    (by
-      have h := (checkedSite site checked).dstRoom
-      rwa [← beforeSz] at h)
-    (checkedSite site checked).unique.1
-    (checkedSite site checked).unique.2
-    (by
-      have h := (checkedSite site checked).contFits
-      rwa [← beforeSz] at h)
-    (by
-      have h := (checkedSite site checked).resultRoom
-      rwa [← beforeSz] at h)
-    (good_of_check site checked).2
-    k site.callee.entry ebound
-  -- put the goal into the emit form
-  rw [progIs]
-  simp only [ite_true]
-  -- case on the callee's run at budget k
-  cases calleeRun : Fmir.run site.callee.arms k site.callee.entry
-      (Smir.mkFrame calleeFunc vals.toArray mem) with
-  | timeout =>
-    -- excluded by `finishes` (stated in the expanded map form)
-    have fin2 : Fmir.run site.callee.arms k site.callee.entry
-        (Smir.mkFrame calleeFunc vals.toArray mem) ≠ .timeout := by
-      simpa [valsForm] using finishes
-    exact absurd calleeRun fin2
-  | trap t =>
-    simp only [calleeRun] at agrees ⊢
-    rw [← beforeSz]
-    rw [show site.callee.arms.size + 1 = 1 + site.callee.arms.size from Nat.add_comm ..] at agrees
-    -- the splice traps within k ticks; an extra tick keeps the trap
-    have sticky := run_sticky (emit site.callee (Func.entryEnv caller args).size
-      (Func.entryEnv caller args).size (1 + site.callee.arms.size) site.args site.dsts
-      site.resultTypes site.continuationOps site.results).arms (.trap t)
-      (by intro h; cases h) k (k + 1) (1 + site.callee.entry)
-      (Relocate.embed (Func.entryEnv caller args) #[] (Smir.mkFrame calleeFunc vals.toArray mem))
-      (Nat.le_succ k) agrees
-    rw [sticky]
-  | ret results mem' =>
-    simp only [calleeRun] at agrees ⊢
-    rw [← beforeSz]
-    rw [show site.callee.arms.size + 1 = 1 + site.callee.arms.size from Nat.add_comm ..] at agrees
-    rw [agrees]
-    -- the result types agree by the site's signature facts
-    have resEq : calleeFunc.signature.results = site.resultTypes := resAgree.symm
-    rw [resEq]
-    unfold portRet portBound
-    by_cases typedRes : results.map Value.ty = site.resultTypes
-    · rw [ite_eq_left typedRes, ite_eq_left typedRes]
-      cases hbd : Smir.bindDsts ⟨Func.entryEnv caller args, mem'⟩ site.dsts results with
-      | none => rfl
-      | some bnd =>
-        dsimp only
-        -- the continuation block binds no parameters
-        have paramsNil : Smir.bindParams caller.blocks contId [] bnd = some bnd :=
-          Cfg.bindParams_nil caller.blocks contId bnd contBlock contFound shape.2.2
-        rw [paramsNil]
-        simp only
-        -- the continuation is the ret block: execBlock at 2k = runInstrs + ret
-        have kpos : 0 < k := by
-          cases k with
-          | zero =>
-            simp only [Fmir.run] at calleeRun
-            exact absurd calleeRun (by intro h; cases h)
-          | succ _ => exact Nat.succ_pos _
-        obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
-        have fuelEq : (2 : Nat) * (k' + 1) = 2 * k' + 2 := by omega
-        rw [fuelEq]
-        rw [Revold.Theorems.InlineLeaf.finish_exec caller.blocks funcs contId bnd contBlock
-          contFound site.results contTerm (2 * k')]
-        rw [← contBody]
-        rfl
-    · rw [ite_eq_right typedRes, ite_eq_right typedRes]
-  | ok st =>
-    exact absurd calleeRun (noOk _ _ _ _ _ rfl st)
-
-
+  unfold Fmir.exec
+  rw [emitNVals]
+  show Fmir.run site.program.arms (k + 2) site.program.entry
+      (⟨List.foldl (fun e i => e.set! i args[i]!)
+          (List.replicate (caller.nVals + site.callee.nVals) (Value.i32 0)).toArray
+          (List.range args.length), mem⟩ : St) = _
+  rw [envEq]
+  have h := lower_run_gen funcs site checked caller calleeFunc target hcal nvalsEq sim
+    paramAgree resAgree
+    slotAgree callBlock contBlock contId b0 contFound callTerm contTerm shape contBody
+    (Func.entryEnv caller args) (Func.entryEnv_length caller args) mem k
+    (by rw [Func.entryEnv_length]; exact frameRoom)
+    typed finishes
+  have progEntry : site.program.entry = 0 := rfl
+  rw [progEntry]
+  have hembed : (⟨Func.entryEnv caller args ++ (Smir.mkFrame calleeFunc #[] mem).env,
+      mem⟩ : St)
+      = Relocate.embed (Func.entryEnv caller args) #[] (Smir.mkFrame calleeFunc #[] mem) := rfl
+  rw [hembed]
+  exact h
 
 /-- The original composition as a corollary of `lower_exec_gen`, with the
 `FromSmir` lowering supplying the callee simulation. -/
@@ -2954,30 +3004,7 @@ private theorem fexec_sticky (p : Fmir.Program) (args : List Value) (mem : ByteA
   unfold Fmir.exec at h ⊢
   exact run_sticky p.arms r hnt f g p.entry _ le h
 
-/-- FMIR runs never produce an intermediate `.ok` state. -/
-public theorem fmir_noOk (arms : Array Fmir.Arm) (n : Nat) :
-    ∀ (pc : BlockId) (st : St) (r : Res), Fmir.run arms n pc st = r → ∀ s, r ≠ .ok s := by
-  induction n with
-  | zero =>
-    intro pc st r h s hc
-    rw [Fmir.run] at h
-    rw [← h] at hc
-    cases hc
-  | succ n ih =>
-    intro pc st r h s hc
-    rw [Fmir.run] at h
-    cases hs : Fmir.step arms pc st with
-    | next dst next =>
-      rw [hs] at h
-      exact ih dst next r h s hc
-    | ret vals m =>
-      rw [hs] at h
-      rw [← h] at hc
-      cases hc
-    | trap t =>
-      rw [hs] at h
-      rw [← h] at hc
-      cases hc
+
 
 private theorem call_noOk (blocks : Array Block) (funcs : Array Func) (st : St) (fid : FuncId)
     (args dsts : List ValId) (cont : BlockId) (contArgs : List ValId)
