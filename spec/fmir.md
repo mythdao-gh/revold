@@ -90,7 +90,10 @@ A spliced program is itself a well-formed callee (`emit_good`, `emit_noChecked`,
 `lower_wellFormed` and `spliced_agrees_of_wf`), and `splicedAgrees` handles
 pre-resolved `selectChecked` callee edges (`selectCheckedCase`,
 `checked_lookup_shift`, `checked_target_lt`) with the same trap and shifted
-destination. Dependency-order multi-call splicing is still open.
+destination. `lower_exec_gen` states the composition for any callee whose FMIR
+entry run simulates SMIR `execBlock` at the same slot count, which is the
+interface an already-spliced program satisfies. Dependency-order multi-call
+splicing (the module-level pass and recognizer) is still open.
 
 `Site.check` requires every slot a callee names — parameters, instruction
 operands, and *transfer* operands — to lie inside the callee's own frame. This
