@@ -94,10 +94,15 @@ destination. `lower_exec_gen` states the composition for any callee whose FMIR
 entry run simulates SMIR `execBlock` at the same slot count, which is the
 interface an already-spliced program satisfies; its `shape` hypothesis now
 carries only what the proof needs (entry at block 0, empty call body, empty
-continuation params), not a two-block caller. Correspondingly the recognizer
-accepts any caller whose block 0 is an empty-bodied direct call to a call-free
-callee and whose continuation block (whatever its id) has no parameters and
-returns. The recognizer also refuses unresolved call graphs: any inspected site has a
+continuation params), not a two-block caller. The simulation hypothesis is
+needed at one budget only — the callee's own `k`, on which the theorem's
+statement already fixes it. `lower_run_gen` states the same composition at the
+run level from an arbitrary caller prefix `frame` and an arbitrary *call* block
+id (not necessarily block 0), matching `Smir.execBlock` rather than
+`Smir.execFunc`; `lower_exec_gen` is derived from it. Correspondingly the
+recognizer accepts any caller whose block 0 is an empty-bodied direct call to a
+call-free callee and whose continuation block (whatever its id) has no
+parameters and returns. The recognizer also refuses unresolved call graphs: any inspected site has a
 call-free callee (`inspect_callee_callFree`, `lower_callee_callFree`, via
 `FromSmir.lower_callFree`), so a nested call graph is rejected rather than
 spliced. Dependency-order multi-call splicing (the module-level pass) is still
