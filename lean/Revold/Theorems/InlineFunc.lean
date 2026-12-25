@@ -2536,12 +2536,12 @@ public theorem lower_run_gen (funcs : Array Func) (site : Site)
     (paramAgree : site.paramTypes = calleeFunc.signature.params)
     (resAgree : site.resultTypes = calleeFunc.signature.results)
     (slotAgree : site.callerSlots = caller.nVals)
-    (callBlock contBlock : Block) (contId : BlockId)
-    (b0 : caller.blocks[0]? = some callBlock)
+    (callBlock contBlock : Block) (callId contId : BlockId)
+    (b0 : caller.blocks[callId]? = some callBlock)
     (contFound : caller.blocks[contId]? = some contBlock)
     (callTerm : callBlock.term = .call target site.args site.dsts contId [])
     (contTerm : contBlock.term = .ret site.results)
-    (shape : caller.entry = 0 ∧ callBlock.body = #[] ∧ contBlock.params = [])
+    (shape : callBlock.body = #[] ∧ contBlock.params = [])
     (contBody : contBlock.body = site.continuationOps)
     (frame : Array Value) (frameSize : frame.size = caller.nVals) (mem : ByteArray)
     (frameRoom : site.args.all (· < frame.size) = true)
@@ -2553,15 +2553,14 @@ public theorem lower_run_gen (funcs : Array Func) (site : Site)
           (frame[id]?).getD (Value.i32 0))).toArray mem) ≠ .timeout) :
     Fmir.run site.program.arms (k + 2) site.program.entry
         (Relocate.embed frame #[] (Smir.mkFrame calleeFunc #[] mem)) =
-      Smir.execBlock caller.blocks funcs (2 * k + 2) caller.entry ⟨frame, mem⟩ := by
-  -- the entry block lookup and its empty body
-  have entryBlock : caller.blocks[caller.entry]? = some callBlock := by
-    rw [shape.1]; exact b0
+      Smir.execBlock caller.blocks funcs (2 * k + 2) callId ⟨frame, mem⟩ := by
+  -- the call block lookup and its empty body
+  have entryBlock : caller.blocks[callId]? = some callBlock := b0
   have bodyRun : StraightLine.execFrom ⟨frame, mem⟩
       callBlock.body.toList = .ok ⟨frame, mem⟩ := by
-    rw [shape.2.1]
+    rw [shape.1]
     rfl
-  rw [Cfg.execBlock_unfold caller.blocks funcs caller.entry
+  rw [Cfg.execBlock_unfold caller.blocks funcs callId
     ⟨frame, mem⟩ callBlock entryBlock (2 * k + 1), bodyRun]
   rw [callTerm]
   simp only
@@ -2689,7 +2688,7 @@ public theorem lower_run_gen (funcs : Array Func) (site : Site)
         dsimp only
         -- the continuation block binds no parameters
         have paramsNil : Smir.bindParams caller.blocks contId [] bnd = some bnd :=
-          Cfg.bindParams_nil caller.blocks contId bnd contBlock contFound shape.2.2
+          Cfg.bindParams_nil caller.blocks contId bnd contBlock contFound shape.2
         rw [paramsNil]
         simp only
         -- the continuation is the ret block: execBlock at 2k = runInstrs + ret
@@ -2785,12 +2784,13 @@ public theorem lower_exec_gen (funcs : Array Func) (fid : FuncId) (site : Site)
   rw [envEq]
   have h := lower_run_gen funcs site checked caller calleeFunc target hcal nvalsEq k sim
     paramAgree resAgree
-    slotAgree callBlock contBlock contId b0 contFound callTerm contTerm shape contBody
+    slotAgree callBlock contBlock 0 contId b0 contFound callTerm contTerm
+    ⟨shape.2.1, shape.2.2⟩ contBody
     (Func.entryEnv caller args) (Func.entryEnv_length caller args) mem
     (by rw [Func.entryEnv_length]; exact frameRoom)
     typed finishes
   have progEntry : site.program.entry = 0 := rfl
-  rw [progEntry]
+  rw [progEntry, shape.1]
   have hembed : (⟨Func.entryEnv caller args ++ (Smir.mkFrame calleeFunc #[] mem).env,
       mem⟩ : St)
       = Relocate.embed (Func.entryEnv caller args) #[] (Smir.mkFrame calleeFunc #[] mem) := rfl
