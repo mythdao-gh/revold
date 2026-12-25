@@ -281,11 +281,13 @@ public theorem bindArgsPrefix (before after : Array Value) (frame : St)
 arguments from the caller prefix (unshifted, hence `bindArgsPrefix`) and binds
 them into the shifted entry parameters inside the private frame. -/
 public theorem enterStep (before after : Array Value) (p : Fmir.Program) (landing : Nat)
+    (ldsts : List ValId) (ltypes : List Ty) (lcont : Array Instr)
+    (lresults : List ValId)
     (caller : St) (args : List ValId) (entry : Fmir.Arm) (params : List (ValId × Ty))
     (entryFound : p.arms[p.entry]? = some entry) (entryParams : entry.params = params)
     (room : args.all (· < before.size) = true)
     (frameRoom : (params.map Prod.fst).all (· < caller.env.size) = true) :
-    Fmir.step (emit p before.size before.size landing args [] [] #[] []).arms 0
+    Fmir.step (emit p before.size before.size landing args ldsts ltypes lcont lresults).arms 0
         (Relocate.embed before after caller) =
       let vals := args.map (fun id => before[id]?.getD (.i32 0))
       if vals.map Value.ty = params.map Prod.snd ∧ (params.map Prod.fst).Nodup then
@@ -293,13 +295,15 @@ public theorem enterStep (before after : Array Value) (p : Fmir.Program) (landin
         | some bound => .next (1 + p.entry) (Relocate.embed before after bound)
         | none => .trap .unreachable
       else .trap .unreachable := by
-  have dispatch := Fmir.InlineFunc.emit_entry p before.size before.size landing args [] [] #[] []
+  have dispatch := Fmir.InlineFunc.emit_entry p before.size before.size landing args ldsts
+    ltypes lcont lresults
   unfold Fmir.step
   rw [dispatch]
   simp only [Cfg.runInstrsFrom_zero, StraightLine.execFrom]
   rw [show 1 + p.entry = p.entry + 1 from Nat.add_comm 1 p.entry]
   unfold Fmir.jump
-  rw [armAt p before.size before.size landing args [] [] #[] [] p.entry entry entryFound]
+  rw [armAt p before.size before.size landing args ldsts ltypes lcont lresults
+    p.entry entry entryFound]
   simp only [Option.bind_some]
   have shiftParams : (shiftArm before.size 1 landing entry).params =
       params.map (fun q => (before.size + q.1, q.2)) := by
@@ -2091,5 +2095,133 @@ public theorem good_of_check (site : Fmir.InlineFunc.Site) (checked : site.check
   · intro i a found
     exact (hall i a found).2.2.2.1
 
+
+/-- A checked site has a real entry arm, so dispatch cannot alias the
+landing arm by jumping past the callee CFG. -/
+public theorem entry_bound_of_check (site : Fmir.InlineFunc.Site)
+    (checked : site.check = true) : site.callee.entry < site.callee.arms.size := by
+  by_cases bound : site.callee.entry < site.callee.arms.size
+  · exact bound
+  · unfold Fmir.InlineFunc.Site.check at checked
+    rw [decide_eq_false bound] at checked
+    simp at checked
+
+/-- Named checker facts. Extracted once from the checker's Boolean
+conjunction so downstream proofs never destructure the chain by hand. -/
+public structure CheckedSite (site : Fmir.InlineFunc.Site) : Prop where
+  argsRoom : site.args.all (· < site.callerSlots) = true
+  arity : site.args.length = site.paramTypes.length ∧ site.paramTypes.length ≤ site.callee.nVals
+  entryOk : site.entryOk = true
+  entryBound : site.callee.entry < site.callee.arms.size
+  dstRoom : site.dsts.all (· < site.callerSlots) = true
+  unique : site.dsts.Nodup ∧ site.dsts.length = site.resultTypes.length
+  resultRoom : site.results.all (· < site.callerSlots) = true
+  contFits : Smir.Relocate.fits site.callerSlots site.continuationOps = true
+  arms : site.callee.arms.all (fun a =>
+    (a.params.map Prod.fst).Nodup &&
+    (a.params.map Prod.fst).all (· < site.callee.nVals) &&
+    (transferVals a.transfer).all (· < site.callee.nVals) &&
+    (transferTargets a.transfer).all (· < site.callee.arms.size) &&
+    Smir.Relocate.fits site.callee.nVals a.ops) = true
+
+public theorem checkedSite (site : Fmir.InlineFunc.Site) (checked : site.check = true) :
+    CheckedSite site := by
+  unfold Fmir.InlineFunc.Site.check at checked
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at checked
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨argsRoom, arity⟩, entryOk⟩, entryBound⟩, dstRoom⟩, unique⟩, resultRoom⟩,
+      contFits⟩, arms⟩ := checked
+  exact ⟨argsRoom, arity, entryOk, entryBound, dstRoom, unique, resultRoom, contFits, arms⟩
+
+/-- The dispatch tick of the spliced program, stated in the embedded-frame
+form: the combined initial state is the caller environment prefixed to the
+callee's fresh frame, and the dispatch binds the positional arguments into
+that frame exactly as SMIR's `execCall` does with `mkFrame`. -/
+public theorem dispatchStep (site : Site) (checked : site.check = true)
+    (callerEnv : Array Value) (calleeFrame : St)
+    (envSize : callerEnv.size = site.callerSlots)
+    (frameSize : calleeFrame.env.size = site.callee.nVals)
+    (vals : List Value)
+    (read : site.args.map (fun id => callerEnv[id]?.getD (.i32 0)) = vals)
+    (typed : vals.map Value.ty = site.paramTypes) :
+    ∃ bound,
+      Fmir.step site.program.arms 0 (Relocate.embed callerEnv #[] calleeFrame) =
+        .next (1 + site.callee.entry) (Relocate.embed callerEnv #[] bound) ∧
+      bound.env.size = site.callee.nVals := by
+  obtain ⟨argsRoom, arity, entryOk, entryBound, dstRoom, unique, resultRoom,
+    contFits, arms⟩ := checkedSite site checked
+  have found : site.callee.arms[site.callee.entry]? =
+      some site.callee.arms[site.callee.entry] := Array.getElem?_eq_getElem entryBound
+  unfold Site.entryOk at entryOk
+  rw [found] at entryOk
+  simp only [decide_eq_true_eq, Option.all_some] at entryOk
+  have entryParams : site.callee.arms[site.callee.entry].params =
+      (List.range site.args.length).zip site.paramTypes := entryOk
+  rw [← envSize] at argsRoom
+  -- the positional parameter slots are in bounds of the callee frame
+  have fstSlots : ((List.range site.args.length).zip site.paramTypes).map Prod.fst =
+      List.range site.args.length := by
+    rw [List.map_fst_zip (by
+      rw [List.length_range, arity.1]
+      exact Nat.le_refl _)]
+  have frameRoom : (((List.range site.args.length).zip site.paramTypes).map Prod.fst).all
+      (· < calleeFrame.env.size) = true := by
+    rw [fstSlots, List.all_eq_true]
+    intro i hi
+    have hlen : i < site.paramTypes.length := by
+      have : i < site.args.length := List.mem_range.mp hi
+      rw [arity.1] at this
+      exact this
+    rw [frameSize]
+    exact decide_eq_true (Nat.lt_of_lt_of_le hlen arity.2)
+  have step := enterStep callerEnv #[] site.callee (1 + site.callee.arms.size)
+    site.dsts site.resultTypes site.continuationOps site.results
+    calleeFrame site.args site.callee.arms[site.callee.entry]
+    ((List.range site.args.length).zip site.paramTypes)
+    found entryParams argsRoom frameRoom
+  have progEq : site.program = emit site.callee site.callerSlots site.callerSlots
+      (1 + site.callee.arms.size) site.args site.dsts site.resultTypes
+      site.continuationOps site.results := rfl
+  rw [envSize] at step
+  rw [progEq, step]
+  simp only [read, typed, fstSlots]
+  -- the positional binding into the fresh frame always succeeds
+  have lenEq : vals.length = site.args.length := by
+    rw [← read]
+    exact List.length_map ..
+  have bounds : (List.range site.args.length).all (· < calleeFrame.env.size) = true := by
+    rw [List.all_eq_true]
+    intro i hi
+    have hlen : i < site.paramTypes.length := by
+      have : i < site.args.length := List.mem_range.mp hi
+      rw [arity.1] at this
+      exact this
+    rw [frameSize]
+    exact decide_eq_true (Nat.lt_of_lt_of_le hlen arity.2)
+  have nodupRange : (List.range site.args.length).Nodup := List.nodup_range
+  have sndZip : ((List.range site.args.length).zip site.paramTypes).map Prod.snd =
+      site.paramTypes := by
+    rw [List.map_snd_zip (by
+      rw [List.length_range, arity.1]
+      exact Nat.le_refl _)]
+  have lenRange : (List.range site.args.length).length = vals.length := by
+    rw [List.length_range, lenEq]
+  have bindOk : ∃ bound, Smir.bindDsts calleeFrame (List.range site.args.length) vals = some bound := by
+    have cond : ((List.range site.args.length).length == vals.length &&
+        (List.range site.args.length).all (· < calleeFrame.env.size)) = true := by
+      rw [List.length_range, lenEq, Bool.and_eq_true]
+      exact ⟨by simp, bounds⟩
+    rw [bindDsts, cond]
+    exact ⟨_, rfl⟩
+  obtain ⟨bound, hbound⟩ := bindOk
+  rw [hbound]
+  rw [sndZip]
+  rw [ite_eq_left (by
+    constructor
+    · rfl
+    · exact nodupRange)]
+  exact ⟨bound, rfl, by
+    have hsz := bindDsts_size calleeFrame (List.range site.args.length) vals bound hbound
+    rw [hsz]
+    exact frameSize⟩
 
 end Revold.Theorems.InlineFunc
