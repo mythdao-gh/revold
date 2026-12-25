@@ -2224,4 +2224,30 @@ public theorem dispatchStep (site : Site) (checked : site.check = true)
     rw [hsz]
     exact frameSize⟩
 
+/-- A finished FMIR run is sticky: extra ticks cannot change a non-timeout
+outcome, at any block or state. -/
+public theorem run_sticky (arms : Array Fmir.Arm) (r : Smir.Res) (hnt : r ≠ .timeout) :
+    ∀ (f g : Nat) (pc : BlockId) (st : St), f ≤ g →
+      Fmir.run arms f pc st = r → Fmir.run arms g pc st = r := by
+  intro f g pc st
+  induction g generalizing f pc st with
+  | zero =>
+    intro le h
+    have f0 : f = 0 := Nat.le_zero.mp le
+    rw [f0] at h
+    exact absurd h.symm hnt
+  | succ g ih =>
+    intro le h
+    cases f with
+    | zero => exact absurd h.symm hnt
+    | succ e =>
+      have ele : e ≤ g := Nat.le_of_succ_le_succ le
+      unfold Fmir.run at h ⊢
+      cases hs : Fmir.step arms pc st with
+      | next dst next =>
+        simp only [hs] at h ⊢
+        exact ih e dst next ele h
+      | ret vals mem => simp only [hs] at h ⊢; exact h
+      | trap t => simp only [hs] at h ⊢; exact h
+
 end Revold.Theorems.InlineFunc
