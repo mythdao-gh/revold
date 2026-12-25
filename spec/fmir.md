@@ -82,8 +82,10 @@ callee settlement). When the callee is certified acyclic by `AcyclicFuel.infer`,
 budget given by the inferred fuel (`budget / 2 + 2` FMIR ticks). Both directions
 of preservation (`∃ ticks, Fmir.exec ... = res` iff `∃ fuel, Smir.execFunc ... = res`
 for a finished result) are proven in `lower_equiv_of_acyclic`, whose settlement
-and fuel bounds are discharged by the same acyclic certificates. Dependency-order
-multi-call splicing is still open.
+and fuel bounds are discharged by the same acyclic certificates. A cyclic
+callee works under a supplied `BoundedPipeline.Budget` instead
+(`lower_exec_of_bounded`, `lower_equiv_of_bounded`), via `spliced_noTimeout`.
+Dependency-order multi-call splicing is still open.
 
 `Site.check` requires every slot a callee names — parameters, instruction
 operands, and *transfer* operands — to lie inside the callee's own frame. This
