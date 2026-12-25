@@ -1994,7 +1994,8 @@ public theorem inspect_full (funcs : Array Func) (fid : FuncId) (site : Fmir.Inl
       site.paramTypes = calleeFunc.signature.params ∧
       site.resultTypes = calleeFunc.signature.results ∧
       site.continuationOps = cont.body ∧
-      site.results = results := by
+      site.results = results ∧
+      site.callerSlots = caller.nVals := by
   unfold Fmir.InlineFunc.inspect at hi
   obtain ⟨caller, callerEq, hi⟩ := bind_some_eq _ _ _ hi
   split at hi
@@ -2048,7 +2049,7 @@ public theorem inspect_full (funcs : Array Func) (fid : FuncId) (site : Fmir.Inl
               subst hcargs
               exact ⟨caller, calleeFunc, callee, target, entry, cont, results,
                 callerEq, calleeFuncEq, calleeEq, rfl, hentry, hblocks, entryEq, contEq,
-                heparams, hebody, hcparams, ht, hr, rfl, rfl, rfl, rfl⟩
+                heparams, hebody, hcparams, ht, hr, rfl, rfl, rfl, rfl, rfl⟩
             | jmp dst args => simp only [hr] at hi; contradiction
             | brIf cond bid args elseBid elseArgs => simp only [hr] at hi; contradiction
             | switch scrut targets default args => simp only [hr] at hi; contradiction
@@ -2543,5 +2544,50 @@ public theorem lower_exec (funcs : Array Func) (fid : FuncId) (site : Site)
     · rw [ite_eq_right typedRes, ite_eq_right typedRes]
   | ok st =>
     exact absurd calleeRun (noOk _ _ _ _ _ rfl st)
+
+/-- The recognizer-level capstone: whenever the recognizer accepts a caller
+and `Site.check` passes, the spliced program's run at `k + 2` FMIR ticks
+equals SMIR's execution of the caller at `2 * (k + 2)` fuel. All structural
+hypotheses of `lower_exec` are extracted from the recognizer output; only two
+semantic side conditions remain: the call arguments' static types match the
+callee signature (`typed`), and the callee settles within budget `k`
+(`finishes`). -/
+public theorem lower_exec_of_lower (funcs : Array Func) (fid : FuncId)
+    (site : Site) (p : Fmir.Program)
+    (hi : Fmir.InlineFunc.inspect funcs fid = some site)
+    (checked : site.check = true)
+    (prog : site.program = p)
+    (k : Nat) (args : List Value) (mem : ByteArray)
+    (fit : ∀ caller, funcs[fid]? = some caller → args.length ≤ caller.nVals)
+    (typed : ∀ caller : Func, funcs[fid]? = some caller →
+      (site.args.map (fun id => (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).map
+        Value.ty = site.paramTypes)
+    (finishes : ∀ (caller calleeFunc : Func), funcs[fid]? = some caller →
+      Fmir.run site.callee.arms k site.callee.entry
+        (Smir.mkFrame calleeFunc
+          (site.args.map (fun id =>
+            (Func.entryEnv caller args)[id]?.getD (Value.i32 0))).toArray mem) ≠ .timeout) :
+    ∃ fuel, Fmir.exec p (k + 2) args mem =
+      Smir.execFunc funcs fid fuel args mem := by
+  -- structural shape from the recognizer
+  obtain ⟨caller, calleeFunc, callee, target, entry, cont, results,
+    hcaller, hcal, hlowered, hsiteCal, hentry, hblocks, hb0, hb1,
+    heparams, hebody, hcparams, hcall, hcont, hparams, hresults,
+    hcontOps, hres, hslots⟩ := inspect_full funcs fid site hi
+  -- checker facts
+  obtain ⟨argsRoom, arity, entryOk, entryBound, dstRoom, unique, resultRoom,
+    contFits, arms⟩ := checkedSite site checked
+  -- the two side conditions instantiate at the extracted caller and callee
+  have typed' := typed caller hcaller
+  have fin' := finishes caller calleeFunc hcaller
+  have h := lower_exec funcs fid site checked caller hcaller calleeFunc target hcal
+    (by rwa [← hsiteCal] at hlowered) hparams hresults hslots
+    entry cont 1 hb0 hb1 hcall (by rw [hres]; exact hcont)
+    ⟨hentry, hblocks, heparams, hebody, hcparams⟩
+    (by rw [hcontOps])
+    k args mem (fit caller hcaller)
+    (by rwa [← hslots])
+    typed' fin'
+  rwa [prog] at h
 
 end Revold.Theorems.InlineFunc
