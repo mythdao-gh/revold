@@ -85,7 +85,10 @@ for a finished result) are proven in `lower_equiv_of_acyclic`, whose settlement
 and fuel bounds are discharged by the same acyclic certificates. A cyclic
 callee works under a supplied `BoundedPipeline.Budget` instead
 (`lower_exec_of_bounded`, `lower_equiv_of_bounded`), via `spliced_noTimeout`.
-Dependency-order multi-call splicing is still open.
+A spliced program is itself a well-formed callee (`emit_good`, `emit_noChecked`,
+`emit_targetsIn`, bundled as `WellFormed` with `emit_wellFormed` /
+`lower_wellFormed` and `spliced_agrees_of_wf`). Dependency-order multi-call
+splicing is still open.
 
 `Site.check` requires every slot a callee names — parameters, instruction
 operands, and *transfer* operands — to lie inside the callee's own frame. This
