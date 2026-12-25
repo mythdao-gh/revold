@@ -488,6 +488,66 @@ public theorem bindArgsFrame (before after : Array Value) (st : St)
   · rw [ite_eq_right ok, ite_eq_right ok]
     rfl
 
+/-! ## Prefix stability: appended slots are never touched -/
 
+private theorem emb_nil (after : Array Value) :
+    embed (#[] : Array Value) after = (fun (x : St) => (⟨x.env ++ after, x.mem⟩ : St)) := by
+  funext x
+  simp [embed]
+
+/-- One instruction step ignores an appended trailing frame: every slot the
+instruction names lies inside `st.env`, so the suffix is never read or written. -/
+public theorem stepInstr_append (st : St) (after : Array Value) (i : Instr)
+    (h : (Smir.Relocate.slots i).all (fun id => id < st.env.size) = true) :
+    stepInstr (⟨st.env ++ after, st.mem⟩ : St) i =
+      Except.map (fun next => (⟨next.env ++ after, next.mem⟩ : St)) (stepInstr st i) := by
+  have hs := step (#[] : Array Value) after st i h
+  have hid : Smir.Relocate.instr (#[] : Array Value).size = id := by
+    funext j; exact instr_zero j
+  rw [hid] at hs
+  rw [emb_nil after] at hs
+  exact hs
+
+/-- Running a body ignores an appended trailing frame. -/
+public theorem runInstrs_append (st : St) (after : Array Value) (body : Array Instr)
+    (fits : Smir.Relocate.fits st.env.size body = true) :
+    runInstrsFrom (⟨st.env ++ after, st.mem⟩ : St) body 0 =
+      Except.map (fun next => (⟨next.env ++ after, next.mem⟩ : St))
+        (runInstrsFrom st body 0) := by
+  have hs := runInstrs (#[] : Array Value) after body st fits
+  have hmap : (body.map (Smir.Relocate.instr (#[] : Array Value).size)) = body := by
+    have hid : Smir.Relocate.instr (#[] : Array Value).size = id := by
+      funext j; exact instr_zero j
+    rw [hid]
+    exact Array.map_id body
+  rw [hmap] at hs
+  rw [emb_nil after] at hs
+  exact hs
+
+/-- `bindArgs` is prefix-stable: arguments read from a frame with an appended
+suffix read the same values, and the bound destinations stay in the prefix. -/
+public theorem bindArgs_append (st : St) (after : Array Value)
+    (params : List (ValId × Ty)) (args : List ValId)
+    (room : args.all (· < st.env.size) = true)
+    (dstsRoom : (params.map Prod.fst).all (· < st.env.size) = true) :
+    bindArgs params args (⟨st.env ++ after, st.mem⟩ : St) =
+      (bindArgs params args st).map (fun next => (⟨next.env ++ after, next.mem⟩ : St)) := by
+  have hs := bindArgsFrame (#[] : Array Value) after st params args room dstsRoom
+  have hmap : (params.map (fun p : ValId × Ty => ((#[] : Array Value).size + p.1, p.2))) = params := by
+    have hid : (fun p : ValId × Ty => ((#[] : Array Value).size + p.1, p.2)) = id := by
+      funext p; simp
+    rw [hid]; exact List.map_id params
+  have hmapA : (args.map (fun x : ValId => (#[] : Array Value).size + x)) = args := by
+    have hid : (fun x : ValId => (#[] : Array Value).size + x) = id := by
+      funext x; simp
+    rw [hid]; exact List.map_id args
+  rw [hmap, hmapA] at hs
+  have emb : ∀ (x : St), embed (#[] : Array Value) after x =
+      (⟨x.env ++ after, x.mem⟩ : St) := by
+    intro x; simp [embed]
+  rw [show Option.map (embed (#[] : Array Value) after)
+      = Option.map (fun next => (⟨next.env ++ after, next.mem⟩ : St)) from by
+    funext o; cases o <;> simp [emb]] at hs
+  simpa only [emb] using hs
 
 end Revold.Theorems.Relocate
