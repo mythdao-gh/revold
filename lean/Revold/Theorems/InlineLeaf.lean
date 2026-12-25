@@ -11,9 +11,9 @@ namespace Revold.Theorems.InlineLeaf
 open Smir
 open Fmir.InlineLeaf (Site Chain inspectFrom lower)
 
-private def zeros (n : Nat) : Array Value := (List.replicate n (.i32 0)).toArray
+public def zeros (n : Nat) : Array Value := (List.replicate n (.i32 0)).toArray
 
-private theorem zeros_add (a b : Nat) : zeros (a + b) = zeros a ++ zeros b := by
+public theorem zeros_add (a b : Nat) : zeros (a + b) = zeros a ++ zeros b := by
   have splitZeros : List.replicate (a + b) (Value.i32 0) =
       List.replicate a (.i32 0) ++ List.replicate b (.i32 0) := by
     induction a with
@@ -26,7 +26,7 @@ private def extend (st : St) (slots : Array Value) : St := ⟨st.env ++ slots, s
 private theorem extend_append (st : St) (a b : Array Value) :
     extend st (a ++ b) = extend (extend st a) b := by simp only [extend, Array.append_assoc]
 
-private theorem zeros_size (n : Nat) : (zeros n).size = n := by simp [zeros]
+public theorem zeros_size (n : Nat) : (zeros n).size = n := by simp [zeros]
 
 private theorem bindDsts_frame (st next : St) (dsts : List ValId) (vals : List Value)
     (bound : bindDsts st dsts vals = some next) : next.env.size = st.env.size ∧ next.mem = st.mem := by
@@ -53,7 +53,7 @@ private theorem bind_extend (st : St) (past : Array Value) (dsts : List ValId) (
   | none => rfl
   | some next => rw [← (bindDsts_frame _ _ _ _ bound).2]; rfl
 
-private theorem finish_exec (blocks : Array Block) (funcs : Array Func) (pc : BlockId)
+public theorem finish_exec (blocks : Array Block) (funcs : Array Func) (pc : BlockId)
     (st : St) (block : Block) (found : blocks[pc]? = some block) (ids : List ValId)
     (term : block.term = .ret ids) (fuel : Nat) :
     execBlock blocks funcs (fuel + 2) pc st =
@@ -123,7 +123,7 @@ private theorem inspect_layout (funcs : Array Func) (pre rest : List Block) (ch 
             rw [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self, List.getElem?_cons_zero]
     · contradiction
 
-private theorem bindFrame_init (f : Func) (vals : List Value) (mem : ByteArray)
+public theorem bindFrame_init (f : Func) (vals : List Value) (mem : ByteArray)
     (room : vals.length ≤ f.nVals) :
     bindDsts (mkFrame f #[] mem) (List.range vals.length) vals =
       some (mkFrame f vals.toArray mem) := by
@@ -142,7 +142,7 @@ private theorem bindFrame_init (f : Func) (vals : List Value) (mem : ByteArray)
       simp
   simp [bindDsts, mkFrame, fits, zipped, List.foldl_map]
 
-private theorem frame_size (f : Func) (vals : Array Value) (mem : ByteArray) :
+public theorem frame_size (f : Func) (vals : Array Value) (mem : ByteArray) :
     (mkFrame f vals mem).env.size = f.nVals := by
   have foldSize (idxs : List Nat) (env : Array Value) :
       (idxs.foldl (fun e i => e.setIfInBounds i vals[i]!) env).size = env.size := by
@@ -236,7 +236,7 @@ private theorem chain_lookup {α : Type} (pre xs : List α) (i : Nat) :
   rw [← Array.getElem?_toList, List.toList_toArray,
     List.getElem?_append_right (Nat.le_add_right ..), Nat.add_sub_cancel_left]
 
-private theorem call_exec (funcs : Array Func) (blocks : Array Block) (spc fuel : Nat)
+public theorem call_exec (funcs : Array Func) (blocks : Array Block) (spc fuel : Nat)
     (s : Site) (callee : Func) (caller : St)
     (target : funcs[s.target]? = some callee) (entry : callee.entry = 0)
     (params : callee.signature.params = s.paramTypes) (types : callee.signature.results = s.resultTypes)
@@ -448,7 +448,7 @@ private theorem chain_run (funcs : Array Func) (blocks : List Block) (ch : Chain
           · simp only [good, ite_false]
       · simp only [typed, ite_false]
 
-private theorem append_arg_writes (before after : Array Value) (args : List Value)
+public theorem append_arg_writes (before after : Array Value) (args : List Value)
     (idxs : List Nat) (room : ∀ i ∈ idxs, i < before.size) :
     idxs.foldl (fun (e : Array Value) i => e.set! i args[i]!) (before ++ after) =
       idxs.foldl (fun (e : Array Value) i => e.set! i args[i]!) before ++ after := by
