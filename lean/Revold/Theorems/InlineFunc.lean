@@ -2529,10 +2529,10 @@ public theorem lower_run_gen (funcs : Array Func) (site : Site)
     (checked : site.check = true)
     (caller : Func)
     (calleeFunc : Func) (target : FuncId) (hcal : funcs[target]? = some calleeFunc)
-    (nvalsEq : site.callee.nVals = calleeFunc.nVals)
-    (sim : ∀ (frame : St) (m : Nat),
-      Fmir.run site.callee.arms m site.callee.entry frame =
-        Smir.execBlock calleeFunc.blocks funcs (2 * m) calleeFunc.entry frame)
+    (nvalsEq : site.callee.nVals = calleeFunc.nVals) (k : Nat)
+    (sim : ∀ (frame : St),
+      Fmir.run site.callee.arms k site.callee.entry frame =
+        Smir.execBlock calleeFunc.blocks funcs (2 * k) calleeFunc.entry frame)
     (paramAgree : site.paramTypes = calleeFunc.signature.params)
     (resAgree : site.resultTypes = calleeFunc.signature.results)
     (slotAgree : site.callerSlots = caller.nVals)
@@ -2544,7 +2544,6 @@ public theorem lower_run_gen (funcs : Array Func) (site : Site)
     (shape : caller.entry = 0 ∧ callBlock.body = #[] ∧ contBlock.params = [])
     (contBody : contBlock.body = site.continuationOps)
     (frame : Array Value) (frameSize : frame.size = caller.nVals) (mem : ByteArray)
-    (k : Nat)
     (frameRoom : site.args.all (· < frame.size) = true)
     (typed : (site.args.map (fun id =>
         (frame[id]?).getD (Value.i32 0))).map Value.ty = site.paramTypes)
@@ -2588,7 +2587,7 @@ public theorem lower_run_gen (funcs : Array Func) (site : Site)
     rw [valsForm, typed, paramAgree]
   simp only [Smir.callArgs, readOK, guardRoom, List.size_toArray, guardTyped, true_and]
   -- SMIR's callee run is the FMIR run (`sim`)
-  rw [← sim (Smir.mkFrame calleeFunc vals.toArray mem) k]
+  rw [← sim (Smir.mkFrame calleeFunc vals.toArray mem)]
   -- the dispatch tick
   have ebound := entry_bound_of_check site checked
   have entryArm : site.callee.arms[site.callee.entry]? =
@@ -2723,10 +2722,10 @@ public theorem lower_exec_gen (funcs : Array Func) (fid : FuncId) (site : Site)
     (checked : site.check = true)
     (caller : Func) (hcaller : funcs[fid]? = some caller)
     (calleeFunc : Func) (target : FuncId) (hcal : funcs[target]? = some calleeFunc)
-    (nvalsEq : site.callee.nVals = calleeFunc.nVals)
-    (sim : ∀ (frame : St) (m : Nat),
-      Fmir.run site.callee.arms m site.callee.entry frame =
-        Smir.execBlock calleeFunc.blocks funcs (2 * m) calleeFunc.entry frame)
+    (nvalsEq : site.callee.nVals = calleeFunc.nVals) (k : Nat)
+    (sim : ∀ (frame : St),
+      Fmir.run site.callee.arms k site.callee.entry frame =
+        Smir.execBlock calleeFunc.blocks funcs (2 * k) calleeFunc.entry frame)
     (paramAgree : site.paramTypes = calleeFunc.signature.params)
     (resAgree : site.resultTypes = calleeFunc.signature.results)
     (slotAgree : site.callerSlots = caller.nVals)
@@ -2737,7 +2736,7 @@ public theorem lower_exec_gen (funcs : Array Func) (fid : FuncId) (site : Site)
     (contTerm : contBlock.term = .ret site.results)
     (shape : caller.entry = 0 ∧ callBlock.body = #[] ∧ contBlock.params = [])
     (contBody : contBlock.body = site.continuationOps)
-    (k : Nat) (args : List Value) (mem : ByteArray)
+    (args : List Value) (mem : ByteArray)
     (fit : args.length ≤ caller.nVals)
     (frameRoom : site.args.all (· < caller.nVals) = true)
     (typed : (site.args.map (fun id =>
@@ -2784,10 +2783,10 @@ public theorem lower_exec_gen (funcs : Array Func) (fid : FuncId) (site : Site)
           (List.replicate (caller.nVals + site.callee.nVals) (Value.i32 0)).toArray
           (List.range args.length), mem⟩ : St) = _
   rw [envEq]
-  have h := lower_run_gen funcs site checked caller calleeFunc target hcal nvalsEq sim
+  have h := lower_run_gen funcs site checked caller calleeFunc target hcal nvalsEq k sim
     paramAgree resAgree
     slotAgree callBlock contBlock contId b0 contFound callTerm contTerm shape contBody
-    (Func.entryEnv caller args) (Func.entryEnv_length caller args) mem k
+    (Func.entryEnv caller args) (Func.entryEnv_length caller args) mem
     (by rw [Func.entryEnv_length]; exact frameRoom)
     typed finishes
   have progEntry : site.program.entry = 0 := rfl
@@ -2828,11 +2827,12 @@ public theorem lower_exec (funcs : Array Func) (fid : FuncId) (site : Site)
       Smir.execFunc funcs fid (2 * k + 2) args mem :=
   lower_exec_gen funcs fid site checked caller hcaller calleeFunc target hcal
     (lower_shape calleeFunc site.callee lowered).2.1
-    (fun frame m => by
-      rw [calleeAgrees funcs calleeFunc site.callee lowered frame m site.callee.entry]
+    k
+    (fun frame => by
+      rw [calleeAgrees funcs calleeFunc site.callee lowered frame k site.callee.entry]
       rw [(lower_shape calleeFunc site.callee lowered).1])
     paramAgree resAgree slotAgree callBlock contBlock contId b0 contFound callTerm contTerm
-    shape contBody k args mem fit frameRoom typed finishes
+    shape contBody args mem fit frameRoom typed finishes
 /-- The recognizer-level capstone: whenever the recognizer accepts a caller
 and `Site.check` passes, the spliced program's run at `k + 2` FMIR ticks
 equals SMIR's execution of the caller at `2 * (k + 2)` fuel. All structural
