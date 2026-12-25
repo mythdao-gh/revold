@@ -11,7 +11,7 @@ namespace Revold.Theorems.InlineLeaf
 open Smir
 open Fmir.InlineLeaf (Site Chain inspectFrom lower)
 
-public def zeros (n : Nat) : Array Value := (List.replicate n (.i32 0)).toArray
+@[expose] public def zeros (n : Nat) : Array Value := (List.replicate n (.i32 0)).toArray
 
 public theorem zeros_add (a b : Nat) : zeros (a + b) = zeros a ++ zeros b := by
   have splitZeros : List.replicate (a + b) (Value.i32 0) =
@@ -151,7 +151,31 @@ public theorem frame_size (f : Func) (vals : Array Value) (mem : ByteArray) :
     | cons i rest ih => simp only [List.foldl_cons, ih, Array.size_setIfInBounds]
   simp only [mkFrame, foldSize, List.size_toArray, List.length_replicate]
 
-private theorem read_call (st : St) (ids : List ValId)
+
+/-- A successful `mapM` over optional reads yields exactly the list of
+results read, with absent reads replaced by the default. This bridges
+`read_call`'s `mapM` witness to the goal-side `map ... getD` form. -/
+public theorem mapM_getD {α β : Type} (f : α → Option β) (d : β) (xs : List α) :
+    ∀ ys, xs.mapM f = some ys → ys = xs.map (fun x => (f x).getD d) := by
+  induction xs with
+  | nil => intro ys h; simp only [List.mapM_nil, Option.pure_def] at h; cases h; rfl
+  | cons x rest ih =>
+    intro ys h
+    simp only [List.mapM_cons, Bind.bind, Option.bind] at h
+    cases hf : f x with
+    | none => rw [hf] at h; contradiction
+    | some v =>
+      rw [hf] at h
+      change ((List.mapM f rest).bind fun l => pure (v :: l)) = some ys at h
+      cases hl : List.mapM f rest with
+      | none => rw [hl] at h; contradiction
+      | some ws =>
+        rw [hl] at h
+        simp only [Option.bind_some, Option.pure_def, Option.some.injEq] at h
+        cases h
+        rw [List.map_cons, hf, Option.getD_some, ih ws hl]
+
+public theorem read_call (st : St) (ids : List ValId)
     (room : ids.all (· < st.env.size) = true) :
     ∃ vals : List Value, ids.mapM (fun id => st.env[id]?) = some vals ∧ vals.length = ids.length := by
   induction ids with
