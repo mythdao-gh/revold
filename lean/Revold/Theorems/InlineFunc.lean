@@ -4,6 +4,7 @@ public import Revold.Fmir.InlineFunc
 public import Revold.Theorems.Relocate
 public import Revold.Theorems.Func
 public import Revold.Theorems.TargetFuel
+public import Revold.Theorems.Flatten
 
 set_option autoImplicit false
 
@@ -2250,5 +2251,35 @@ public theorem run_sticky (arms : Array Fmir.Arm) (r : Smir.Res) (hnt : r ≠ .t
         exact ih e dst next ele h
       | ret vals mem => simp only [hs] at h ⊢; exact h
       | trap t => simp only [hs] at h ⊢; exact h
+
+/-- The lowered callee's own program is exactly the block-to-arm image of the
+SMIR function: entry, slots, and arms all agree. -/
+public theorem lower_shape (calleeFunc : Func) (p : Fmir.Program)
+    (lowered : Fmir.FromSmir.lower calleeFunc = some p) :
+    p.entry = calleeFunc.entry ∧ p.nVals = calleeFunc.nVals ∧
+      p.arms = calleeFunc.blocks.map Fmir.FromSmir.arm := by
+  unfold Fmir.FromSmir.lower at lowered
+  split at lowered
+  · next checked =>
+    cases lowered
+    refine ⟨rfl, rfl, rfl⟩
+  · contradiction
+
+/-- The callee-side correspondence: the lowered callee's FMIR run agrees with
+SMIR's `execBlock` on the source function, at the shared callee frame. -/
+public theorem calleeAgrees (funcs : Array Func) (calleeFunc : Func) (p : Fmir.Program)
+    (lowered : Fmir.FromSmir.lower calleeFunc = some p)
+    (frame : St)
+    (k : Nat) (bid : BlockId) :
+    Fmir.run p.arms k bid frame =
+      Smir.execBlock calleeFunc.blocks funcs (2 * k) bid frame := by
+  obtain ⟨hentry, hnvals, harms⟩ := lower_shape calleeFunc p lowered
+  have checked : calleeFunc.blocks.all (fun blk => Fmir.FromSmir.callFree blk.term) = true := by
+    unfold Fmir.FromSmir.lower at lowered
+    split at lowered
+    · next c => cases lowered; exact c
+    · contradiction
+  rw [harms]
+  exact Flatten.run_agrees calleeFunc.blocks funcs checked k bid frame
 
 end Revold.Theorems.InlineFunc
