@@ -227,7 +227,15 @@ reach of the prefix alone, and `ChainSeg.reaches_agree_below` shows two arm
 arrays agreeing below a bound have the same reaches inside it (given one is
 `PrefixClosed`). Consequently `ChainSeg.reaches_chain_head`: a reach of the head
 segment's interior — below its landing arm — is a reach of the segment's own
-splice program. This is the bookkeeping the multi-site driver needs
+splice program.
+
+The two forms of a segment are then interchangeable on the interior:
+`ChainSeg.emit_agree_below` shows `emit` and `emitWith` agree on every arm below
+the landing arm (they differ only in the landing transfer), and
+`ChainSeg.seg_interior_reaches` transfers any interior reach between a
+segment's chained (jump-landing) form and its returning (`emit`) form. Since
+`lower_run_gen` is stated for the `emit` form, this is the bridge that lets the
+`emit`-level theorems be used for a segment inside a chain. This is the bookkeeping the multi-site driver needs
 to chain per-segment runs.
 
 The bound only needs to hold on the prefix: `SegmentChain.PrefixClosed arms m`
