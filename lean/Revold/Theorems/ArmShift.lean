@@ -250,6 +250,32 @@ public theorem run_shift (pre : Array Fmir.Arm) (arms : Array Fmir.Arm)
     | trap t => simp only [shiftStep]
 
 
+public theorem shiftTargets_zero : ∀ (t : Fmir.Transfer), shiftTargets 0 t = t
+  | .jump dst args => by simp only [shiftTargets, Nat.zero_add]
+  | .branch c yes ya no na => by simp only [shiftTargets, Nat.zero_add]
+  | .select sel tgts fb args => by
+    simp only [shiftTargets, Nat.zero_add]
+    exact congrArg (fun a => Fmir.Transfer.select sel a fb args) (Array.map_id tgts)
+  | .selectChecked sel tgts args => by
+    simp only [shiftTargets]
+    have hid : (fun t : Except Trap BlockId => Except.map (fun x => 0 + x) t) = id := by
+      funext t; cases t with
+      | error r => rfl
+      | ok d => simp only [Except.map, Nat.zero_add, id_eq]
+    rw [hid]
+    exact congrArg (fun a => Fmir.Transfer.selectChecked sel a args) (Array.map_id tgts)
+  | .ret vals => rfl
+
+public theorem shiftArm_zero (a : Fmir.Arm) : shiftArm 0 a = a := by
+  cases a with
+  | mk params ops transfer => simp only [shiftArm, shiftTargets_zero]
+
+public theorem shiftArms_zero (arms : Array Fmir.Arm) : shiftArms 0 arms = arms := by
+  unfold shiftArms
+  have h : (shiftArm 0 : Fmir.Arm → Fmir.Arm) = id := by funext a; exact shiftArm_zero a
+  rw [h]
+  exact Array.map_id arms
+
 public theorem array_map_congr {α β : Type} {a : Array α} {f g : α → β}
     (h : ∀ i : Fin a.size, f a[i] = g a[i]) : a.map f = a.map g := by
   apply Array.ext
