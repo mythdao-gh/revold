@@ -397,6 +397,65 @@ public theorem landingStep (p : Fmir.Program) (eargs : List ValId) (dsts : List 
     rw [readPrefixDrop next.env past results (.i32 0) room]
 
 
+/-- A landing arm whose transfer is a jump: the continuation runs against the
+caller prefix and the resulting state (still carrying the suffix) is the target
+of a jump. This is what a *chain* of call sites needs — the landing arm hands
+control to the next dispatch segment instead of returning. -/
+public theorem landingJumpStep (p : Fmir.Program) (eargs : List ValId) (dsts : List ValId)
+    (types : List Ty) (cont : Array Instr) (dst : BlockId) (jargs : List ValId)
+    (pre : St) (past : Array Value)
+    (fits : Smir.Relocate.fits pre.env.size cont = true) :
+    Fmir.step (Fmir.InlineFunc.emitWith p pre.env.size pre.env.size (p.arms.size + 1) eargs dsts
+        types cont (.jump dst jargs)).arms
+        (p.arms.size + 1) (⟨pre.env ++ past, pre.mem⟩ : St) =
+      match runInstrsFrom pre cont 0 with
+      | .error t => .trap t
+      | .ok next =>
+        match (Fmir.InlineFunc.emitWith p pre.env.size pre.env.size (p.arms.size + 1) eargs dsts
+            types cont (.jump dst jargs)).arms[dst]? with
+        | none => .trap .unreachable
+        | some arm =>
+          match Smir.bindArgs arm.params jargs (⟨next.env ++ past, next.mem⟩ : St) with
+          | none => .trap .unreachable
+          | some bound => .next dst bound := by
+  unfold Fmir.step
+  rw [Fmir.InlineFunc.emitWith_landing p pre.env.size pre.env.size (p.arms.size + 1) eargs dsts
+    types cont (.jump dst jargs)]
+  dsimp only
+  rw [runInstrsPrefixMap pre past cont fits]
+  cases ran : runInstrsFrom pre cont 0 with
+  | error t => rfl
+  | ok next =>
+    simp only [Except.map]
+    unfold Fmir.jump
+    cases h : (Fmir.InlineFunc.emitWith p pre.env.size pre.env.size (p.arms.size + 1) eargs dsts
+        types cont (.jump dst jargs)).arms[dst]? with
+    | none => rfl
+    | some arm =>
+      simp only [Option.bind_some]
+      cases Smir.bindArgs arm.params jargs (⟨next.env ++ past, next.mem⟩ : St) with
+      | none => rfl
+      | some bound => rfl
+
+/-- The form a *chain* uses: when the continuation succeeds, the landing arm's
+jump target exists, and its parameters accept the jump arguments, the landing
+arm steps to that target with the bound state — so control continues into the
+next dispatch segment. -/
+public theorem landingJumpNext (p : Fmir.Program) (eargs : List ValId) (dsts : List ValId)
+    (types : List Ty) (cont : Array Instr) (dst : BlockId) (jargs : List ValId)
+    (pre : St) (past : Array Value) (next : St) (arm : Fmir.Arm) (bound : St)
+    (fits : Smir.Relocate.fits pre.env.size cont = true)
+    (ran : runInstrsFrom pre cont 0 = .ok next)
+    (targetFound : (Fmir.InlineFunc.emitWith p pre.env.size pre.env.size (p.arms.size + 1) eargs
+        dsts types cont (.jump dst jargs)).arms[dst]? = some arm)
+    (bindOk : Smir.bindArgs arm.params jargs (⟨next.env ++ past, next.mem⟩ : St) = some bound) :
+    Fmir.step (Fmir.InlineFunc.emitWith p pre.env.size pre.env.size (p.arms.size + 1) eargs dsts
+        types cont (.jump dst jargs)).arms
+        (p.arms.size + 1) (⟨pre.env ++ past, pre.mem⟩ : St) =
+      .next dst bound := by
+  rw [landingJumpStep p eargs dsts types cont dst jargs pre past fits]
+  simp only [ran, targetFound, bindOk]
+
 /-- The returning case as a conditional: the landing jump fires only when the
 callee's result types match `types`, and a mismatch traps. This mirrors the
 type check in `execCall`, so the run correspondence can case on it. -/

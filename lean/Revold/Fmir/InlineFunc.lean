@@ -61,6 +61,49 @@ public theorem emit_landing (p : Program) (callerSlots base landing : Nat) (args
   show (List.toArray _)[p.arms.size + 1]? = _
   simp
 
+/-- The landing arm's transfer when it returns the caller's results. Kept as a
+definition so a chain can be described uniformly with a jump landing transfer. -/
+@[expose] public def landingRet (results : List ValId) : Transfer := .ret results
+
+/-- `emit` with an explicit landing transfer. `emit` is the `.ret results` case. -/
+@[expose] public def emitWith (p : Program) (callerSlots base landing : Nat) (args : List ValId)
+    (dsts : List ValId) (resultTypes : List Ty) (continuationOps : Array Instr)
+    (transfer : Transfer) : Program :=
+  ⟨0, callerSlots + p.nVals,
+    #[⟨[], #[], .jump (1 + p.entry) args⟩] ++
+      p.arms.map (shiftArm base 1 landing) ++
+      #[⟨dsts.zip resultTypes, continuationOps, transfer⟩]⟩
+
+/-- `emit` is `emitWith` with a returning landing arm. -/
+public theorem emit_eq_emitWith (p : Program) (callerSlots base landing : Nat)
+    (args : List ValId) (dsts : List ValId) (resultTypes : List Ty)
+    (continuationOps : Array Instr) (results : List ValId) :
+    emit p callerSlots base landing args dsts resultTypes continuationOps results =
+      emitWith p callerSlots base landing args dsts resultTypes continuationOps
+        (.ret results) := rfl
+
+/-- The first arm of `emitWith` dispatches into the relocated callee entry. -/
+public theorem emitWith_entry (p : Program) (callerSlots base landing : Nat)
+    (args : List ValId) (dsts : List ValId) (resultTypes : List Ty)
+    (continuationOps : Array Instr) (transfer : Transfer) :
+    (emitWith p callerSlots base landing args dsts resultTypes continuationOps
+        transfer).arms[0]? =
+      some ⟨[], #[], .jump (1 + p.entry) args⟩ := by
+  unfold emitWith
+  show (List.toArray _)[0]? = _
+  simp
+
+/-- The landing arm of `emitWith` follows the relocated callee. -/
+public theorem emitWith_landing (p : Program) (callerSlots base landing : Nat)
+    (args : List ValId) (dsts : List ValId) (resultTypes : List Ty)
+    (continuationOps : Array Instr) (transfer : Transfer) :
+    (emitWith p callerSlots base landing args dsts resultTypes continuationOps
+        transfer).arms[p.arms.size + 1]? =
+      some ⟨dsts.zip resultTypes, continuationOps, transfer⟩ := by
+  unfold emitWith
+  show (List.toArray _)[p.arms.size + 1]? = _
+  simp
+
 /-- One direct call to a call-free callee, followed by a return block. -/
 public structure Site where
   callerSlots : Nat
