@@ -123,6 +123,103 @@ public theorem step_append (p rest : Array Fmir.Arm) (pc : BlockId) (st : St)
         | externref _ => rfl
     | ret vals => rfl
 
+/-- A `step` from an in-range arm lands on an in-range successor. -/
+public theorem step_next_lt (p : Array Fmir.Arm) (pc : BlockId) (st : St)
+    (closed : Closed p) (pcBound : pc < p.size) (dst : BlockId) (st' : St)
+    (hs : Fmir.step p pc st = .next dst st') : dst < p.size := by
+  have found : p[pc]? = some p[pc] := Array.getElem?_eq_getElem pcBound
+  have tin := closed pc p[pc] found
+  unfold Fmir.step at hs
+  simp only [found] at hs
+  cases hr : runInstrsFrom st p[pc].ops 0 with
+  | error r => simp only [hr] at hs; cases hs
+  | ok next =>
+    simp only [hr] at hs
+    have hj : ∀ (d : BlockId) (jargs : List ValId) (bound : d < p.size),
+        Fmir.jump p d jargs next = .next dst st' → d = dst := by
+      intro d jargs bound hjump
+      unfold Fmir.jump at hjump
+      cases hd : p[d]? with
+      | none => simp only [hd] at hjump; cases hjump
+      | some arm =>
+        simp only [hd, Option.bind_some] at hjump
+        cases hb : Smir.bindArgs arm.params jargs next with
+        | none => simp only [hb] at hjump; cases hjump
+        | some b => simp only [hb] at hjump; injection hjump with h1 _
+    cases htr : p[pc].transfer with
+    | ret vals => simp only [htr] at hs; cases hs
+    | jump d jargs =>
+      simp only [htr] at hs
+      simp only [htr, Fmir.InlineFunc.transferTargets] at tin
+      simp only [List.all_cons, List.all_nil, Bool.and_true, decide_eq_true_eq] at tin
+      have h := hj d jargs tin hs
+      rw [← h]; exact tin
+    | branch cond yes ya no na =>
+      simp only [htr] at hs
+      simp only [htr, Fmir.InlineFunc.transferTargets] at tin
+      simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true,
+        decide_eq_true_eq] at tin
+      cases hcv : next.env[cond]? with
+      | none => simp only [hcv] at hs; cases hs
+      | some v =>
+        cases v with
+        | i32 cv =>
+          by_cases hc : (cv != 0) = true
+          · simp only [hcv, hc, ite_true] at hs
+            have h := hj yes ya tin.1 hs; rw [← h]; exact tin.1
+          · simp only [hcv, hc] at hs
+            have h := hj no na tin.2 hs; rw [← h]; exact tin.2
+        | i64 _ => simp only [hcv] at hs; cases hs
+        | funcref _ => simp only [hcv] at hs; cases hs
+        | externref _ => simp only [hcv] at hs; cases hs
+    | select sel tgts fb args =>
+      simp only [htr] at hs
+      simp only [htr, Fmir.InlineFunc.transferTargets] at tin
+      simp only [List.all_append, List.all_cons, List.all_nil, Bool.and_true,
+        Bool.and_eq_true, decide_eq_true_eq] at tin
+      obtain ⟨hall0, hfb⟩ := tin
+      have hall : ∀ (t : BlockId), t ∈ tgts.toList → t < p.size := fun t ht2 =>
+        decide_eq_true_eq.mp (List.all_eq_true.mp hall0 t ht2)
+      cases hsv : next.env[sel]? with
+      | none => simp only [hsv] at hs; cases hs
+      | some v =>
+        cases v with
+        | i32 c =>
+          cases hh : tgts[c.toNat]? with
+          | none =>
+            simp only [hsv, hh, Option.getD] at hs
+            have h := hj fb args hfb hs; rw [← h]; exact hfb
+          | some t =>
+            simp only [hsv, hh, Option.getD_some] at hs
+            have ht : t < p.size := hall t (mem_of_getElem? hh)
+            have h := hj t args ht hs; rw [← h]; exact ht
+        | i64 _ => simp only [hsv] at hs; cases hs
+        | funcref _ => simp only [hsv] at hs; cases hs
+        | externref _ => simp only [hsv] at hs; cases hs
+    | selectChecked sel tgts args =>
+      simp only [htr] at hs
+      simp only [htr, Fmir.InlineFunc.transferTargets] at tin
+      cases hsv : next.env[sel]? with
+      | none => simp only [hsv] at hs; cases hs
+      | some v =>
+        cases v with
+        | i32 c =>
+          cases hh : tgts[c.toNat]? with
+          | none => simp only [hsv, hh, Option.getD] at hs; cases hs
+          | some e =>
+            cases e with
+            | error r => simp only [hsv, hh, Option.getD_some] at hs; cases hs
+            | ok d =>
+              simp only [hsv, hh, Option.getD_some] at hs
+              have hb : d < p.size := by
+                have hmem : d ∈ List.filterMap (fun t => Except.toOption t) tgts.toList :=
+                  List.mem_filterMap.mpr ⟨.ok d, mem_of_getElem? hh, rfl⟩
+                exact decide_eq_true_eq.mp (List.all_eq_true.mp tin d hmem)
+              have h := hj d args hb hs; rw [← h]; exact hb
+        | i64 _ => simp only [hsv] at hs; cases hs
+        | funcref _ => simp only [hsv] at hs; cases hs
+        | externref _ => simp only [hsv] at hs; cases hs
+
 /-- Run locality: appended arms never affect a run that stays inside the
 prefix. This is the form a chain needs — the spliced segment runs identically
 whether or not the next segment's arms follow it. -/
@@ -143,5 +240,15 @@ public theorem run_append (p rest : Array Fmir.Arm)
     | next dst st' => exact ih dst st' (nextIn pc st dst st' bound hs)
     | ret vals mem => rfl
     | trap t => rfl
+
+/-- Run locality in closed form: a run that starts at an in-range arm and stays
+inside the closed prefix is unaffected by arms appended after the prefix. -/
+public theorem run_append_closed (p rest : Array Fmir.Arm)
+    (closed : Closed p) (n : Nat) (pc : BlockId) (st : St) (bound : pc < p.size) :
+    Fmir.run (p ++ rest) n pc st = Fmir.run p n pc st :=
+  run_append p rest
+    (fun pc st h => step_append p rest pc st closed h)
+    (fun pc st dst st' h hs => step_next_lt p pc st closed h dst st' hs)
+    n pc st bound
 
 end Revold.Theorems.RunLocality
