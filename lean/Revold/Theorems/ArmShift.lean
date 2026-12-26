@@ -250,4 +250,56 @@ public theorem run_shift (pre : Array Fmir.Arm) (arms : Array Fmir.Arm)
     | trap t => simp only [shiftStep]
 
 
+public theorem array_map_congr {α β : Type} {a : Array α} {f g : α → β}
+    (h : ∀ i : Fin a.size, f a[i] = g a[i]) : a.map f = a.map g := by
+  apply Array.ext
+  · simp only [Array.size_map]
+  · intro i h1 h2
+    simp only [Array.getElem_map]
+    exact h ⟨i, by simpa only [Array.size_map] using h1⟩
+
+public theorem shiftTargets_add : ∀ (k m : Nat) (t : Fmir.Transfer),
+    shiftTargets k (shiftTargets m t) = shiftTargets (k + m) t
+  | k, m, .jump dst args => by
+    simp only [shiftTargets, Nat.add_assoc]
+  | k, m, .branch c yes ya no na => by
+    simp only [shiftTargets, Nat.add_assoc]
+  | k, m, .select sel tgts fb args => by
+    simp only [shiftTargets, Nat.add_assoc]
+    rw [Array.map_map]
+    have harr : tgts.map ((fun x => k + x) ∘ fun x => m + x) =
+        tgts.map (fun x => k + (m + x)) := by
+      apply array_map_congr
+      intro i
+      simp only [Function.comp]
+    rw [harr]
+  | k, m, .selectChecked sel tgts args => by
+    simp only [shiftTargets]
+    rw [Array.map_map]
+    have harr : tgts.map ((fun t => Except.map (fun x => k + x) t) ∘
+        fun t => Except.map (fun x => m + x) t) =
+        tgts.map (fun t => Except.map (fun x => (k + m) + x) t) := by
+      apply array_map_congr
+      intro i
+      cases hx : tgts[i] with
+      | error r => rfl
+      | ok d => simp only [Function.comp, Except.map, Nat.add_assoc]
+    rw [harr]
+  | k, m, .ret vals => rfl
+
+public theorem shiftArm_add (k m : Nat) (a : Fmir.Arm) :
+    shiftArm k (shiftArm m a) = shiftArm (k + m) a := by
+  cases a with
+  | mk params ops transfer =>
+    simp only [shiftArm, shiftTargets_add]
+
+public theorem shiftArms_add (k m : Nat) (arms : Array Fmir.Arm) :
+    shiftArms k (shiftArms m arms) = shiftArms (k + m) arms := by
+  unfold shiftArms
+  rw [Array.map_map]
+  apply array_map_congr
+  intro i
+  exact shiftArm_add k m _
+
+
 end Revold.Theorems.ArmShift
