@@ -211,4 +211,74 @@ public theorem chainArms_get : ∀ (l : List Fmir.Program) (base : Nat) (s : Fmi
       rw [hfun]
 
 
+/-- The head segment's landing arm steps into the tail segment's dispatch arm:
+run the landing arm's continuation ops, then jump to the arm just past the
+segment (`seg.size`), binding the next segment's arm parameters from `jargs`. -/
+public theorem chain_landing_step (seg post : Array Fmir.Arm) (st : St)
+    (params : List (ValId × Ty)) (cont : Array Instr) (jargs : List ValId)
+    (found : seg[seg.size - 1]? = some ⟨params, cont, .jump seg.size jargs⟩) :
+    Fmir.step (seg ++ shiftArms seg.size post) (seg.size - 1) st =
+      (match Smir.runInstrsFrom st cont 0 with
+       | .error r => .trap r
+       | .ok next =>
+         match post[0]? with
+         | none => .trap .unreachable
+         | some arm =>
+           match Smir.bindArgs arm.params jargs next with
+           | none => .trap .unreachable
+           | some bound => .next seg.size bound) := by
+  have h0 : seg.size = seg.size + 0 := (Nat.add_zero _).symm
+  have h1 := step_chain_cross seg post (seg.size - 1) st
+    ⟨params, cont, .jump (seg.size + 0) jargs⟩ found 0 jargs (by simp)
+  rw [h1]
+  cases hr : Smir.runInstrsFrom st cont 0 with
+  | error r => rfl
+  | ok next =>
+    simp only
+    have hjc := jump_chain_cross seg post 0 jargs next
+    simp only [Nat.add_zero] at hjc
+    exact hjc
+
+
+/-- After the landing arm's jump, the chain continues at the tail's entry index. -/
+public theorem run_shift_zero (seg post : Array Fmir.Arm) (n : Nat) (st : St)
+    (hpost : TargetsBelow post post.size) :
+    Fmir.run (seg ++ shiftArms seg.size post) n seg.size st =
+      Fmir.run post n 0 st := by
+  have h := run_shift seg post hpost n 0 st
+  simpa only [Nat.add_zero] using h
+
+/-- Running the landing arm of a chained segment: the continuation ops run, the
+next segment's dispatch arm binds `jargs`, and the run continues in the tail. -/
+public theorem chain_landing_run (seg post : Array Fmir.Arm) (n : Nat) (st : St)
+    (params : List (ValId × Ty)) (cont : Array Instr) (jargs : List ValId)
+    (found : seg[seg.size - 1]? = some ⟨params, cont, .jump seg.size jargs⟩)
+    (hpost : TargetsBelow post post.size) :
+    Fmir.run (seg ++ shiftArms seg.size post) (n + 1) (seg.size - 1) st =
+      (match Smir.runInstrsFrom st cont 0 with
+       | .error r => .trap r
+       | .ok next =>
+         match post[0]? with
+         | none => .trap .unreachable
+         | some arm =>
+           match Smir.bindArgs arm.params jargs next with
+           | none => .trap .unreachable
+           | some bound => Fmir.run post n 0 bound) := by
+  have hstep := chain_landing_step seg post st params cont jargs found
+  simp only [Fmir.run, hstep]
+  cases hr : Smir.runInstrsFrom st cont 0 with
+  | error r => rfl
+  | ok next =>
+    simp only
+    cases hp : post[0]? with
+    | none => rfl
+    | some arm =>
+      simp only
+      cases hb : Smir.bindArgs arm.params jargs next with
+      | none => simp only
+      | some bound =>
+        simp only
+        exact run_shift_zero seg post n bound hpost
+
+
 end Revold.Theorems.SegmentChain
