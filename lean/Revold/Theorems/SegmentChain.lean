@@ -110,4 +110,46 @@ public theorem run_chain_tail (s : Fmir.Program) (rest : List Fmir.Program) (n :
   exact h
 
 
+/-- A jump out of a segment into the shifted tail: the target index is
+translated, and the bound state comes from the tail arm's params. -/
+public theorem jump_chain_cross (seg post : Array Fmir.Arm) (j : BlockId)
+    (args : List ValId) (st : St) :
+    Fmir.jump (seg ++ shiftArms seg.size post) (seg.size + j) args st =
+      (match post[j]? with
+       | none => .trap .unreachable
+       | some arm =>
+         match Smir.bindArgs arm.params args st with
+         | none => .trap .unreachable
+         | some bound => .next (seg.size + j) bound) := by
+  unfold Fmir.jump
+  rw [Revold.Theorems.ArmShift.getElem?_append_shiftArms seg post j]
+  cases h : post[j]? with
+  | none => simp only [Option.map_none, Option.bind_none]
+  | some arm =>
+    simp only [Option.map_some, Option.bind_some, shiftArm]
+    cases Smir.bindArgs arm.params args st with
+    | none => rfl
+    | some bound => rfl
+
+/-- The step at a segment arm whose transfer jumps out of the segment: the
+combined step continues with the translated jump into the tail. -/
+public theorem step_chain_cross (seg post : Array Fmir.Arm) (pc : BlockId) (st : St)
+    (arm : Fmir.Arm) (found : seg[pc]? = some arm) (j : BlockId) (args : List ValId)
+    (htr : arm.transfer = .jump (seg.size + j) args) :
+    Fmir.step (seg ++ shiftArms seg.size post) pc st =
+      (match Smir.runInstrsFrom st arm.ops 0 with
+       | .error r => .trap r
+       | .ok next => Fmir.jump (seg ++ shiftArms seg.size post) (seg.size + j) args next) := by
+  have hpc : (seg ++ shiftArms seg.size post)[pc]? = some arm := by
+    rw [Array.getElem?_append_left (Array.getElem?_eq_some_iff.mp found).1]
+    exact found
+  unfold Fmir.step
+  rw [hpc]
+  dsimp only
+  cases hr : Smir.runInstrsFrom st arm.ops 0 with
+  | error r => rfl
+  | ok next =>
+    rw [htr]
+
+
 end Revold.Theorems.SegmentChain
