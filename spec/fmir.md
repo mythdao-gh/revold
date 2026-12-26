@@ -125,7 +125,13 @@ arm's transfer as a parameter (`emit` is the `.ret` case,
 segment instead of returning. `landingJumpStep` gives the step equation and
 `landingJumpNext` its chain-ready form (continuation succeeds, target exists,
 arguments bind ⇒ the landing arm steps to that target with the bound state).
-Dependency-order multi-call splicing (the module-level pass) is still open.
+A splice with a parameterised landing transfer is itself well-formed:
+`armAtWith`, `emitWith_region`, `emitWith_good` and `emitWith_targetsIn` mirror
+the `emit` results for `emitWith`, under the landing transfer's own room
+(`transferVals transfer` below the caller slots) and target bounds
+(`transferTargets transfer` inside the arm array). So a chain's intermediate
+landing arms are valid callees for further splicing. Dependency-order
+multi-call splicing (the module-level pass) is still open.
 
 `Site.check` requires every slot a callee names — parameters, instruction
 operands, and *transfer* operands — to lie inside the callee's own frame. This
