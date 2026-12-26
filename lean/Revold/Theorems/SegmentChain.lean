@@ -18,6 +18,7 @@ open Revold.Smir
 open Revold.Theorems.ArmShift
 open Revold.Theorems.RunLocality
 
+
 /-- Laying a list of segments side by side: the head segment keeps its own
 offsets, the rest are shifted by the head's arm count (so their targets point
 into their own slice of the combined array). -/
@@ -150,6 +151,64 @@ public theorem step_chain_cross (seg post : Array Fmir.Arm) (pc : BlockId) (st :
   | error r => rfl
   | ok next =>
     rw [htr]
+
+
+/-- Each segment of a list paired with its cumulative arm offset. -/
+@[expose] public def chainOffs : List Fmir.Program → Nat → List (Fmir.Program × Nat)
+  | [], _ => []
+  | s :: rest, off => (s, off) :: chainOffs rest (off + s.arms.size)
+
+public theorem chainOffs_ge : ∀ (l : List Fmir.Program) (base : Nat) (s : Fmir.Program)
+    (off : Nat), (s, off) ∈ chainOffs l base → base ≤ off
+  | [], _, _, _, h => absurd h (List.not_mem_nil)
+  | s0 :: rest, base, s, off, h => by
+    simp only [chainOffs, List.mem_cons] at h
+    rcases h with he | hmem
+    · injection he with h1 h2
+      omega
+    · have := chainOffs_ge rest (base + s0.arms.size) s off hmem
+      omega
+
+/-- A segment's arms sit at its cumulative offset in the chain array, shifted by
+that same offset. -/
+public theorem chainArms_get : ∀ (l : List Fmir.Program) (base : Nat) (s : Fmir.Program)
+    (off : Nat) (i : BlockId),
+    (s, off) ∈ chainOffs l base → i < s.arms.size →
+      (chainArms l)[off - base + i]? = (s.arms[i]?).map (shiftArm (off - base))
+  | [], _, _, _, _, h, _ => absurd h (List.not_mem_nil)
+  | s0 :: rest, base, s, off, i, h, hi => by
+    have hoff := chainOffs_ge (s0 :: rest) base s off h
+    simp only [chainOffs, List.mem_cons] at h
+    have hhead : (chainArms (s0 :: rest)) = s0.arms ++
+        shiftArms s0.arms.size (chainArms rest) := rfl
+    rcases h with he | hmem
+    · injection he with h1 h2
+      have hzero : off - base = 0 := by omega
+      subst h1
+      have hmap0 : Option.map (shiftArm 0) (s.arms[i]?) = s.arms[i]? := by
+        rw [show (shiftArm 0 : Fmir.Arm → Fmir.Arm) = id from funext shiftArm_zero]
+        exact congrFun Option.map_id _
+      rw [hzero, Nat.zero_add, hmap0, hhead, Array.getElem?_append_left hi]
+    · have hb' := chainOffs_ge rest (base + s0.arms.size) s off hmem
+      have hih := chainArms_get rest (base + s0.arms.size) s off i hmem hi
+      have hidx : off - base + i = s0.arms.size + (off - (base + s0.arms.size) + i) := by
+        omega
+      rw [hhead, hidx]
+      have hbound : s0.arms.size ≤ s0.arms.size + (off - (base + s0.arms.size) + i) := by
+        omega
+      rw [Array.getElem?_append_right (xs := s0.arms)
+        (ys := shiftArms s0.arms.size (chainArms rest)) hbound]
+      have hsub : s0.arms.size + (off - (base + s0.arms.size) + i) - s0.arms.size =
+          off - (base + s0.arms.size) + i := by omega
+      rw [hsub, shiftArms_getElem?, hih]
+      have hfun : (shiftArm s0.arms.size ∘ shiftArm (off - (base + s0.arms.size))) =
+          shiftArm (off - base) := by
+        have hsplit : off - base = s0.arms.size + (off - (base + s0.arms.size)) := by omega
+        rw [hsplit]
+        funext a
+        exact shiftArm_add s0.arms.size (off - (base + s0.arms.size)) a
+      simp only [Option.map_map]
+      rw [hfun]
 
 
 end Revold.Theorems.SegmentChain
