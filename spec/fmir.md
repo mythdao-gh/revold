@@ -156,6 +156,16 @@ in-range arm of a shifted segment is the shifted step), and `ArmShift.run_shift`
 exactly as the segment alone, given the prefix's targets stay inside the
 prefix-plus-segment region and the segment is `Closed` relative to itself.
 
+The shift lemmas need no target bound at all: `ArmShift.step_shift_noBound`
+and `run_shift_noBound` give the translated step and run equations for any arm
+array, because a jump into a shifted suffix reads the shifted arm's parameters
+directly (`jump_shift`). Consequently the chain landing handoff is
+hypothesis-free too: `SegmentChain.chain_landing_run_free` and
+`ChainSeg.seg_chain_landing_run` say a chained segment's landing arm runs its
+continuation ops, binds the next segment's dispatch arm from the landing jump
+arguments, and continues in `chainArms tail` for the remaining ticks — with no
+target-bound side condition.
+
 `SegmentChain` lays a whole list of segments side by side: `chainArms` puts the
 head segment first and shifts each later segment's targets by the accumulated
 arm count. `targetsBelow_chainArms` shows the chain stays in range when every
