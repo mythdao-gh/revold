@@ -458,4 +458,96 @@ public theorem chain_landing_run_free (seg post : Array Fmir.Arm) (n : Nat) (st 
         simpa only [Nat.add_zero] using h
 
 
+private theorem mem_toList {α : Type} {a : Array α} {i : Nat} {x : α} (h : a[i]? = some x) :
+    x ∈ a.toList := by
+  obtain ⟨hi, he⟩ := Array.getElem?_eq_some_iff.mp h
+  have hm : a[i] ∈ a := Array.getElem_mem hi
+  rw [Array.mem_def] at hm
+  simpa [he] using hm
+
+public theorem jump_agree_target (a b : Array Fmir.Arm) (d : BlockId) (args : List ValId)
+    (st : St) (h : a[d]? = b[d]?) :
+    Fmir.jump a d args st = Fmir.jump b d args st := by
+  unfold Fmir.jump
+  rw [h]
+
+/-- Two arm arrays agreeing below `m`, whose arms below `m` only target indices
+below `m`, step identically at any index below `m`. -/
+public theorem step_agree_below (a b : Array Fmir.Arm) (m : Nat)
+    (hagree : ∀ i, i < m → a[i]? = b[i]?)
+    (ha : TargetsBelow a m)
+    (pc : BlockId) (hpc : pc < m) (st : St) :
+    Fmir.step a pc st = Fmir.step b pc st := by
+  have hpc' : a[pc]? = b[pc]? := hagree pc hpc
+  unfold Fmir.step
+  rw [hpc']
+  cases hap : b[pc]? with
+  | none => rfl
+  | some arm =>
+    simp only
+    have hpa : a[pc]? = some arm := by rw [hpc']; exact hap
+    have aa := ha pc arm hpa
+    cases hr : Smir.runInstrsFrom st arm.ops 0 with
+    | error r => rfl
+    | ok next =>
+      cases ht : arm.transfer with
+      | ret vals => rfl
+      | jump dst args =>
+        simp only [ht, Fmir.InlineFunc.transferTargets, List.all_cons, List.all_nil,
+          Bool.and_true, decide_eq_true_eq] at aa ⊢
+        exact jump_agree_target a b dst args next (hagree dst aa)
+      | branch c yes ya no na =>
+        simp only [ht, Fmir.InlineFunc.transferTargets, List.all_cons, List.all_nil,
+          Bool.and_true, Bool.and_eq_true, decide_eq_true_eq] at aa ⊢
+        cases hv : next.env[c]? with
+        | none => rfl
+        | some v =>
+          cases v with
+          | i32 c' =>
+            simp only
+            by_cases hz : (c' != 0) = true
+            · simp only [hz, ite_true]
+              exact jump_agree_target a b yes ya next (hagree yes aa.1)
+            · simp only [hz, Bool.false_eq_true, ite_false]
+              exact jump_agree_target a b no na next (hagree no aa.2)
+          | _ => rfl
+      | select sel tgts fb args =>
+        simp only [ht, Fmir.InlineFunc.transferTargets, List.all_append, List.all_cons,
+          List.all_nil, Bool.and_true, Bool.and_eq_true, decide_eq_true_eq] at aa ⊢
+        cases hv : next.env[sel]? with
+        | none => rfl
+        | some v =>
+          cases v with
+          | i32 c' =>
+            simp only
+            have hdyn : (tgts[c'.toNat]?.getD fb) < m := by
+              cases hg : tgts[c'.toNat]? with
+              | none => simpa [hg] using aa.2
+              | some d =>
+                simp only [Option.getD_some]
+                exact decide_eq_true_eq.mp (List.all_eq_true.mp aa.1 d (mem_toList hg))
+            exact jump_agree_target a b _ args next (hagree _ hdyn)
+          | _ => rfl
+      | selectChecked sel tgts args =>
+        simp only [ht, Fmir.InlineFunc.transferTargets] at aa ⊢
+        cases hv : next.env[sel]? with
+        | none => rfl
+        | some v =>
+          cases v with
+          | i32 c' =>
+            simp only
+            cases hg : tgts[c'.toNat]? with
+            | none => rfl
+            | some t =>
+              cases t with
+              | error r => rfl
+              | ok d =>
+                have hd : d < m := by
+                  have hmem : d ∈ List.filterMap Except.toOption tgts.toList :=
+                    List.mem_filterMap.mpr ⟨.ok d, mem_toList hg, rfl⟩
+                  exact decide_eq_true_eq.mp (List.all_eq_true.mp aa d hmem)
+                exact jump_agree_target a b d args next (hagree d hd)
+          | _ => rfl
+
+
 end Revold.Theorems.SegmentChain
