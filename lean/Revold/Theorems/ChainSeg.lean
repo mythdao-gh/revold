@@ -126,4 +126,53 @@ public theorem reaches_chain_head (sg : Seg) (tail : List Fmir.Program) {n : Nat
     r hbound
 
 
+/-- `emit` and `emitWith` agree on every arm below the landing arm: they differ
+only in the landing transfer. -/
+public theorem emit_agree_below (p : Fmir.Program) (cs base landing : Nat)
+    (args : List ValId) (dsts : List ValId) (types : List Ty) (cont : Array Instr)
+    (results : List ValId) (t : Fmir.Transfer)
+    (i : Nat) (h : i < p.arms.size + 1) :
+    (Fmir.InlineFunc.emit p cs base landing args dsts types cont results).arms[i]? =
+      (Fmir.InlineFunc.emitWith p cs base landing args dsts types cont t).arms[i]? := by
+  rw [Fmir.InlineFunc.emit_eq_emitWith]
+  by_cases h0 : i = 0
+  · subst h0
+    rw [Fmir.InlineFunc.emitWith_entry, Fmir.InlineFunc.emitWith_entry]
+  · have hj : i - 1 < p.arms.size := by omega
+    have hidx : i - 1 + 1 = i := by omega
+    have found : p.arms[i - 1]? = some p.arms[i - 1] := Array.getElem?_eq_getElem hj
+    have e1 := Revold.Theorems.InlineFunc.armAtWith p cs base landing args dsts types cont
+      (.ret results) (i - 1) (p.arms[i - 1]'hj) found
+    have e2 := Revold.Theorems.InlineFunc.armAtWith p cs base landing args dsts types cont
+      t (i - 1) (p.arms[i - 1]'hj) found
+    rw [hidx] at e1 e2
+    rw [e1, e2]
+
+
+/-- The same segment as an `emit` (returning landing arm) and as its `emitWith`
+(jump landing arm) program have the same interior reaches: an arm array prefix
+below the landing arm agrees, and its targets stay inside it. -/
+public theorem seg_interior_reaches (sg : Seg) {n : Nat} {pc : BlockId} {st : St}
+    {pc' : BlockId} {st' : St}
+    (hclosed : PrefixClosed sg.program.arms (sg.program.arms.size - 1))
+    (r : Reaches sg.program.arms n pc st pc' st')
+    (hbound : pc < sg.program.arms.size - 1) :
+    Reaches (Fmir.InlineFunc.emit sg.site.callee sg.site.callerSlots sg.site.callerSlots
+        (1 + sg.site.callee.arms.size) sg.site.args sg.site.dsts sg.site.resultTypes
+        sg.site.continuationOps sg.site.results).arms n pc st pc' st' := by
+  have hagree : ∀ i, i < sg.program.arms.size - 1 →
+      sg.program.arms[i]? = (Fmir.InlineFunc.emit sg.site.callee sg.site.callerSlots
+        sg.site.callerSlots (1 + sg.site.callee.arms.size) sg.site.args sg.site.dsts
+        sg.site.resultTypes sg.site.continuationOps sg.site.results).arms[i]? := by
+    intro i hi
+    have hsize : sg.program.arms.size = sg.site.callee.arms.size + 2 := seg_program_size sg
+    have := emit_agree_below sg.site.callee sg.site.callerSlots sg.site.callerSlots
+      (1 + sg.site.callee.arms.size) sg.site.args sg.site.dsts sg.site.resultTypes
+      sg.site.continuationOps sg.site.results
+      (.jump sg.landingDst sg.landingArgs) i (by omega)
+    -- sg.program is emitWith
+    exact this.symm
+  exact reaches_agree_below sg.program.arms _ _ hagree hclosed r hbound
+
+
 end Revold.Theorems.ChainSeg
