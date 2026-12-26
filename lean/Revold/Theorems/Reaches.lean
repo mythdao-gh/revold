@@ -52,4 +52,32 @@ public theorem reaches_trans {arms : Array Fmir.Arm} {n : Nat} {pc : BlockId} {s
     exact Reaches.succ hstep (ih h2)
 
 
+/-- A single step that lands on `(d, s)` gives a `Reaches` of length 1. -/
+public theorem reaches_one {arms : Array Fmir.Arm} {pc : BlockId} {st : St}
+    {d : BlockId} {s : St} (h : Fmir.step arms pc st = .next d s) :
+    Reaches arms 1 pc st d s :=
+  Reaches.succ h (Reaches.zero d s)
+
+/-- A run of `n` steps from `(pc, st)` that is still going (not finished) at `n`
+ticks reaches some state. -/
+public theorem reaches_of_run (arms : Array Fmir.Arm) :
+    ∀ (n : Nat) (pc : BlockId) (st : St),
+      (∃ d s, Reaches arms n pc st d s) ∨
+      (∃ v m, Fmir.run arms n pc st = .ret v m) ∨
+      (∃ t, Fmir.run arms n pc st = .trap t) ∨
+      Fmir.run arms n pc st = .timeout
+  | 0, pc, st => Or.inl ⟨pc, st, Reaches.zero pc st⟩
+  | n + 1, pc, st => by
+    cases hs : Fmir.step arms pc st with
+    | next d s =>
+      rcases reaches_of_run arms n d s with
+        ⟨d', s', r⟩ | ⟨v, m, h⟩ | ⟨t, h⟩ | h
+      · exact Or.inl ⟨d', s', Reaches.succ hs r⟩
+      · right; left; exact ⟨v, m, by rw [Fmir.run, hs]; exact h⟩
+      · right; right; left; exact ⟨t, by rw [Fmir.run, hs]; exact h⟩
+      · right; right; right; rw [Fmir.run, hs]; exact h
+    | ret v m => right; left; exact ⟨v, m, by simp only [Fmir.run, hs]⟩
+    | trap t => right; right; left; exact ⟨t, by simp only [Fmir.run, hs]⟩
+
+
 end Revold.Theorems.Reaches
