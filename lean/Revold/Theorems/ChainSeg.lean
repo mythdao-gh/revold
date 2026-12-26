@@ -58,4 +58,28 @@ public theorem seg_landing_last (sg : Seg) :
   rw [this, seg_landing]
 
 
+
+/-- A chain segment whose landing jump targets its own arm count continues in
+the tail of the chain: its landing arm hands control to the next segment's
+dispatch arm (index 0 of the tail). -/
+public theorem seg_chain_landing_run (sg : Seg) (tail : List Fmir.Program) (n : Nat) (st : St)
+    (hland : sg.landingDst = sg.program.arms.size) :
+    Fmir.run (chainArms (sg.program :: tail)) (n + 1) (sg.program.arms.size - 1) st =
+      (match Smir.runInstrsFrom st sg.site.continuationOps 0 with
+       | .error t => .trap t
+       | .ok next =>
+         match (chainArms tail)[0]? with
+         | none => .trap .unreachable
+         | some arm =>
+           match Smir.bindArgs arm.params sg.landingArgs next with
+           | none => .trap .unreachable
+           | some bound => Fmir.run (chainArms tail) n 0 bound) := by
+  have hfound : sg.program.arms[sg.program.arms.size - 1]? =
+      some ⟨sg.site.dsts.zip sg.site.resultTypes, sg.site.continuationOps,
+        .jump sg.program.arms.size sg.landingArgs⟩ := by
+    rw [seg_landing_last, ← hland]
+  exact Revold.Theorems.SegmentChain.chain_landing_run_free sg.program.arms (chainArms tail)
+    n st _ sg.site.continuationOps sg.landingArgs hfound
+
 end Revold.Theorems.ChainSeg
+

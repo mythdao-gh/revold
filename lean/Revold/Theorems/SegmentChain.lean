@@ -425,4 +425,37 @@ public theorem closed_chainArms (l : List Fmir.Program) (ht : ChainTargets l) :
     exact t
 
 
+/-- Bound-free `chain_landing_run`: a chained segment's landing arm hands
+control to the next segment's dispatch arm, with no target-bound hypothesis. -/
+public theorem chain_landing_run_free (seg post : Array Fmir.Arm) (n : Nat) (st : St)
+    (params : List (ValId × Ty)) (cont : Array Instr) (jargs : List ValId)
+    (found : seg[seg.size - 1]? = some ⟨params, cont, .jump seg.size jargs⟩) :
+    Fmir.run (seg ++ shiftArms seg.size post) (n + 1) (seg.size - 1) st =
+      (match Smir.runInstrsFrom st cont 0 with
+       | .error r => .trap r
+       | .ok next =>
+         match post[0]? with
+         | none => .trap .unreachable
+         | some arm =>
+           match Smir.bindArgs arm.params jargs next with
+           | none => .trap .unreachable
+           | some bound => Fmir.run post n 0 bound) := by
+  have hstep := chain_landing_step seg post st params cont jargs found
+  simp only [Fmir.run, hstep]
+  cases hr : Smir.runInstrsFrom st cont 0 with
+  | error r => rfl
+  | ok next =>
+    simp only
+    cases hp : post[0]? with
+    | none => rfl
+    | some arm =>
+      simp only
+      cases hb : Smir.bindArgs arm.params jargs next with
+      | none => simp only
+      | some bound =>
+        simp only
+        have h := run_shift_noBound seg post n 0 bound
+        simpa only [Nat.add_zero] using h
+
+
 end Revold.Theorems.SegmentChain

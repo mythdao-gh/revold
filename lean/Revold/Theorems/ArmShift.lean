@@ -328,4 +328,87 @@ public theorem shiftArms_add (k m : Nat) (arms : Array Fmir.Arm) :
   exact shiftArm_add k m _
 
 
+public theorem step_shift_noBound (pre : Array Fmir.Arm) (arms : Array Fmir.Arm) (pc : BlockId)
+    (st : St) :
+    Fmir.step (pre ++ shiftArms pre.size arms) (pre.size + pc) st =
+      shiftStep pre.size (Fmir.step arms pc st) := by
+  unfold Fmir.step
+  rw [getElem?_append_shiftArms]
+  cases ha : arms[pc]? with
+  | none => simp only [Option.map_none, shiftStep]
+  | some arm =>
+    simp only [Option.map_some, shiftArm]
+    cases hr : Smir.runInstrsFrom st arm.ops 0 with
+    | error reason => rfl
+    | ok next =>
+      cases ht : arm.transfer with
+      | ret values => rfl
+      | jump dst args =>
+        exact jump_shift pre arms dst args next
+      | branch c yes ya no na =>
+        simp only [shiftTargets]
+        cases hcv : next.env[c]? with
+        | none => simp only [shiftStep]
+        | some v =>
+          cases v with
+          | i32 c' =>
+            simp only
+            by_cases hz : (c' != 0) = true
+            · simp only [hz, ite_true]
+              exact jump_shift pre arms yes ya next
+            · simp only [hz, Bool.false_eq_true, ite_false]
+              exact jump_shift pre arms no na next
+          | _ => simp only [shiftStep]
+      | select sel tgts fb args =>
+        simp only [shiftTargets]
+        cases hsv : next.env[sel]? with
+        | none => simp only [shiftStep]
+        | some v =>
+          cases v with
+          | i32 c' =>
+            simp only
+            have hmap : (tgts.map (fun x => pre.size + x))[c'.toNat]?.getD (pre.size + fb) =
+                pre.size + (tgts[c'.toNat]?.getD fb) := by
+              rw [Array.getElem?_map]
+              cases hg : tgts[c'.toNat]? with
+              | none => simp
+              | some d => simp
+            rw [hmap]
+            exact jump_shift pre arms (tgts[c'.toNat]?.getD fb) args next
+          | _ => simp only [shiftStep]
+      | selectChecked sel tgts args =>
+        simp only [shiftTargets]
+        cases hsv : next.env[sel]? with
+        | none => simp only [shiftStep]
+        | some v =>
+          cases v with
+          | i32 c' =>
+            simp only [Array.getElem?_map]
+            cases hg : tgts[c'.toNat]? with
+            | none => simp only [Option.map_none, Option.getD_none, shiftStep]
+            | some t =>
+              cases t with
+              | error r =>
+                simp only [Option.map_some, Option.getD_some, Except.map, shiftStep]
+              | ok d =>
+                simp only [Option.map_some, Option.getD_some, Except.map]
+                exact jump_shift pre arms d args next
+          | _ => simp only [shiftStep]
+
+public theorem run_shift_noBound (pre : Array Fmir.Arm) (arms : Array Fmir.Arm) :
+    ∀ (n : Nat) (pc : BlockId) (st : St),
+      Fmir.run (pre ++ shiftArms pre.size arms) n (pre.size + pc) st =
+        Fmir.run arms n pc st
+  | 0, _, _ => rfl
+  | n + 1, pc, st => by
+    simp only [Fmir.run]
+    rw [step_shift_noBound pre arms pc st]
+    cases hs : Fmir.step arms pc st with
+    | next d s =>
+      simp only [shiftStep]
+      exact run_shift_noBound pre arms n d s
+    | ret v m => simp only [shiftStep]
+    | trap t => simp only [shiftStep]
+
+
 end Revold.Theorems.ArmShift
