@@ -24,8 +24,12 @@ open Revold.Smir
       .selectChecked sel (tgts.map (fun t => Except.map (k + ·) t)) args
   | .ret vals => .ret vals
 
+/-- One shifted arm: same parameters and ops, shifted block targets. -/
+@[expose] public def shiftArm (k : Nat) (a : Fmir.Arm) : Fmir.Arm :=
+  { params := a.params, ops := a.ops, transfer := shiftTargets k a.transfer }
+
 @[expose] public def shiftArms (k : Nat) (arms : Array Fmir.Arm) : Array Fmir.Arm :=
-  arms.map fun a => ⟨a.params, a.ops, shiftTargets k a.transfer⟩
+  arms.map (shiftArm k)
 
 public theorem shiftArms_size (k : Nat) (arms : Array Fmir.Arm) :
     (shiftArms k arms).size = arms.size := by
@@ -33,7 +37,7 @@ public theorem shiftArms_size (k : Nat) (arms : Array Fmir.Arm) :
 
 public theorem shiftArms_getElem? (k : Nat) (arms : Array Fmir.Arm) (i : Nat) :
     (shiftArms k arms)[i]? =
-      (arms[i]?).map (fun a => ⟨a.params, a.ops, shiftTargets k a.transfer⟩) := by
+      (arms[i]?).map (shiftArm k) := by
   unfold shiftArms
   rw [Array.getElem?_map]
 
@@ -78,18 +82,20 @@ public theorem targetsBelow_shiftArms (k : Nat) (arms : Array Fmir.Arm) (m : Nat
     subst ha
     have tin := h i b hb
     cases ht : b.transfer with
-    | ret vals => rfl
+    | ret vals =>
+      simp only [shiftArm, ht, shiftTargets, Fmir.InlineFunc.transferTargets] at tin ⊢
+      rfl
     | jump dst args =>
-      simp only [ht, shiftTargets, Fmir.InlineFunc.transferTargets] at tin ⊢
+      simp only [shiftArm, ht, shiftTargets, Fmir.InlineFunc.transferTargets] at tin ⊢
       simp only [List.all_cons, List.all_nil, Bool.and_true] at tin ⊢
       exact decide_eq_true (Nat.add_lt_add_left (decide_eq_true_eq.mp tin) k)
     | branch c yes ya no na =>
-      simp only [ht, shiftTargets, Fmir.InlineFunc.transferTargets] at tin ⊢
+      simp only [shiftArm, ht, shiftTargets, Fmir.InlineFunc.transferTargets] at tin ⊢
       simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at tin ⊢
       exact ⟨decide_eq_true (Nat.add_lt_add_left (decide_eq_true_eq.mp tin.1) k),
              decide_eq_true (Nat.add_lt_add_left (decide_eq_true_eq.mp tin.2) k)⟩
     | select sel tgts fb args =>
-      simp only [ht, shiftTargets, Fmir.InlineFunc.transferTargets] at tin ⊢
+      simp only [shiftArm, ht, shiftTargets, Fmir.InlineFunc.transferTargets] at tin ⊢
       simp only [List.all_append, List.all_cons, List.all_nil, Bool.and_true,
         Bool.and_eq_true] at tin ⊢
       obtain ⟨h0, hfb⟩ := tin
@@ -97,10 +103,11 @@ public theorem targetsBelow_shiftArms (k : Nat) (arms : Array Fmir.Arm) (m : Nat
       · rw [Array.toList_map, List.all_eq_true]
         intro t ht2
         obtain ⟨u, hu, rfl⟩ := List.mem_map.mp ht2
-        exact decide_eq_true (Nat.add_lt_add_left (decide_eq_true_eq.mp (List.all_eq_true.mp h0 u hu)) k)
+        exact decide_eq_true (Nat.add_lt_add_left
+          (decide_eq_true_eq.mp (List.all_eq_true.mp h0 u hu)) k)
       · exact decide_eq_true (Nat.add_lt_add_left (decide_eq_true_eq.mp hfb) k)
     | selectChecked sel tgts args =>
-      simp only [ht, shiftTargets, Fmir.InlineFunc.transferTargets] at tin ⊢
+      simp only [shiftArm, ht, shiftTargets, Fmir.InlineFunc.transferTargets] at tin ⊢
       rw [Array.toList_map, filterMap_shift_check]
       exact tin
 
