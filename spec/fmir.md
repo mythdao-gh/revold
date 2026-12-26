@@ -229,6 +229,12 @@ arrays agreeing below a bound have the same reaches inside it (given one is
 segment's interior — below its landing arm — is a reach of the segment's own
 splice program.
 
+Reaches also lift and translate: `Reaches.reaches_append_of` lifts a reach of a
+`Closed` prefix into any array with arms appended after it,
+`Reaches.reaches_shift_of` translates a reach forward along a shift (the
+reach-level form of `run_shift_noBound`), and `Reaches.reaches_append_closed` is
+the converse projection.
+
 The two forms of a segment are then interchangeable on the interior:
 `ChainSeg.emit_agree_below` shows `emit` and `emitWith` agree on every arm below
 the landing arm (they differ only in the landing transfer), and
