@@ -46,6 +46,7 @@ public import Revold.Theorems.Chain
 public import Revold.Theorems.SegmentChain
 public import Revold.Theorems.ChainSeg
 public import Revold.Theorems.SpliceReach
+public import Revold.Theorems.ExitClosed
 public import Revold.Theorems.Reaches
 public import Revold.Theorems.InlineLeaf
 public import Revold.Theorems.InlineFunc
