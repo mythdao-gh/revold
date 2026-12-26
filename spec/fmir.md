@@ -171,7 +171,16 @@ translated back into their own coordinates. A chained segment's landing arm
 therefore hands control to the next segment: `chain_landing_step` gives the
 step equation (continuation ops run, the next segment's dispatch arm binds the
 jump arguments) and `chain_landing_run` lifts it to a whole tick, continuing
-the run in the tail (`run_shift_zero`). Dependency-order multi-call splicing (the module-level pass) is still
+the run in the tail (`run_shift_zero`).
+
+For a whole `emitWith` splice, `SegmentChain.emitWith_landing_run` gives the
+ticked landing run: the landing tick runs the continuation ops, binds the next
+arm's parameters from the jump arguments, and continues at the target for the
+remaining `n` ticks — the chained analogue of `landingRun`. `SegmentChain.run_succ`
+(the `n + 1` tick decomposition) is the induction step it rests on, and
+`ChainSeg` records a chain segment as a `Site` plus its landing jump
+(`Seg.program`, with `seg_landing`, `seg_program_size` and `seg_landing_last`
+locating the landing arm at the segment's last index). Dependency-order multi-call splicing (the module-level pass) is still
 open.
 
 `Site.check` requires every slot a callee names — parameters, instruction
