@@ -161,7 +161,13 @@ head segment first and shifts each later segment's targets by the accumulated
 arm count. `targetsBelow_chainArms` shows the chain stays in range when every
 segment does, and `run_chain_head` / `run_chain_tail` give the run equations of
 the head segment and of the shifted tail — the two induction steps of the
-multi-site driver. Dependency-order multi-call splicing (the module-level pass) is still
+multi-site driver. `chainOffs` pairs each segment with its cumulative arm
+offset and `chainArms_get` locates a segment's arms in the combined array at
+exactly that offset, shifted by it (`ArmShift.shiftArms_add` composes the
+shifts, `shiftArms_zero` is the identity at offset zero). The junction out of a
+segment into the next is `jump_chain_cross` / `step_chain_cross`: a jump whose
+target leaves the segment lands in the following segments with the target
+translated back into their own coordinates. Dependency-order multi-call splicing (the module-level pass) is still
 open.
 
 `Site.check` requires every slot a callee names — parameters, instruction
