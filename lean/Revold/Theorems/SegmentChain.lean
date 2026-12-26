@@ -19,6 +19,16 @@ open Revold.Theorems.ArmShift
 open Revold.Theorems.RunLocality
 
 
+/-- Running `n + 1` ticks is one step followed by `n` more. -/
+public theorem run_succ (arms : Array Fmir.Arm) (n : Nat) (pc : BlockId) (st : St) :
+    Fmir.run arms (n + 1) pc st =
+      (match Fmir.step arms pc st with
+       | .next pc' st' => Fmir.run arms n pc' st'
+       | .ret v mm => .ret v mm
+       | .trap t => .trap t) := by
+  simp only [Fmir.run]
+  cases Fmir.step arms pc st <;> rfl
+
 /-- Laying a list of segments side by side: the head segment keeps its own
 offsets, the rest are shifted by the head's arm count (so their targets point
 into their own slice of the combined array). -/
@@ -279,6 +289,43 @@ public theorem chain_landing_run (seg post : Array Fmir.Arm) (n : Nat) (st : St)
       | some bound =>
         simp only
         exact run_shift_zero seg post n bound hpost
+
+
+/-- The landing arm of `emitWith` with a jump transfer: run the continuation
+ops, bind the target arm's params from the jump args, then continue at the
+target with `n` ticks. This is the chained analogue of `landingRun`. -/
+public theorem emitWith_landing_run (p : Fmir.Program) (eargs dsts : List ValId)
+    (types : List Ty) (cont : Array Instr) (dst : BlockId) (jargs : List ValId)
+    (pre : St) (past : Array Value)
+    (fits : Smir.Relocate.fits pre.env.size cont = true) (n : Nat) :
+    Fmir.run (Fmir.InlineFunc.emitWith p pre.env.size pre.env.size (p.arms.size + 1) eargs dsts
+        types cont (.jump dst jargs)).arms
+      (n + 1) (p.arms.size + 1) (⟨pre.env ++ past, pre.mem⟩ : St) =
+      (match runInstrsFrom pre cont 0 with
+       | .error t => .trap t
+       | .ok next =>
+         match (Fmir.InlineFunc.emitWith p pre.env.size pre.env.size (p.arms.size + 1) eargs dsts
+             types cont (.jump dst jargs)).arms[dst]? with
+         | none => .trap .unreachable
+         | some arm =>
+           match Smir.bindArgs arm.params jargs (⟨next.env ++ past, next.mem⟩ : St) with
+           | none => .trap .unreachable
+           | some bound => Fmir.run (Fmir.InlineFunc.emitWith p pre.env.size pre.env.size
+               (p.arms.size + 1) eargs dsts types cont (.jump dst jargs)).arms n dst bound) := by
+  rw [run_succ]
+  rw [Revold.Theorems.InlineFunc.landingJumpStep p eargs dsts types cont dst jargs pre past fits]
+  cases hr : runInstrsFrom pre cont 0 with
+  | error t => rfl
+  | ok next =>
+    simp only
+    cases hf : (Fmir.InlineFunc.emitWith p pre.env.size pre.env.size (p.arms.size + 1) eargs dsts
+        types cont (.jump dst jargs)).arms[dst]? with
+    | none => rfl
+    | some arm =>
+      simp only
+      cases hb : Smir.bindArgs arm.params jargs (⟨next.env ++ past, next.mem⟩ : St) with
+      | none => rfl
+      | some bound => simp only
 
 
 end Revold.Theorems.SegmentChain
