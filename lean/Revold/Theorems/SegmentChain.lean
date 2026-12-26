@@ -328,4 +328,101 @@ public theorem emitWith_landing_run (p : Fmir.Program) (eargs dsts : List ValId)
       | some bound => simp only
 
 
+/-- Shifting a transfer shifts each of its targets by the same offset. -/
+public theorem transferTargets_shiftTargets (off : Nat) (t : Fmir.Transfer) :
+    Fmir.InlineFunc.transferTargets (shiftTargets off t) =
+      (Fmir.InlineFunc.transferTargets t).map (fun x => off + x) := by
+  cases t with
+  | jump dst args => rfl
+  | branch c yes ya no na => rfl
+  | select sel tgts fb args =>
+    simp only [shiftTargets, Fmir.InlineFunc.transferTargets, List.map_append, List.map_cons,
+      List.map_nil, Array.toList_map]
+  | selectChecked sel tgts args =>
+    simp only [shiftTargets, Fmir.InlineFunc.transferTargets, Array.toList_map]
+    exact filterMap_shift off tgts.toList
+  | ret vals => rfl
+
+
+/-- Shifting a list of targets shifts the bound check by the same offset. -/
+public theorem all_shift_lt (l : List BlockId) (off m : Nat)
+    (h : (l.map (fun x => off + x)).all (fun y => decide (y < m)) = true) :
+    l.all (fun x => decide (off + x < m)) = true := by
+  have : (fun y => decide (y < m)) ∘ (fun x => off + x) =
+      (fun x => decide (off + x < m)) := rfl
+  rw [List.all_map] at h
+  simpa only [Function.comp_def] using h
+
+/-- Adding a constant to both the base and the offset preserves membership. -/
+public theorem chainOffs_shift : ∀ (l : List Fmir.Program) (base c : Nat)
+    (s : Fmir.Program) (off : Nat), (s, off) ∈ chainOffs l base →
+      (s, off + c) ∈ chainOffs l (base + c)
+  | [], _, _, _, _, h => absurd h (List.not_mem_nil)
+  | s0 :: rest, base, c, s, off, h => by
+    simp only [chainOffs, List.mem_cons] at h
+    rcases h with he | hmem
+    · injection he with h1 h2
+      subst h1; subst h2
+      simp only [chainOffs, List.mem_cons]
+      left
+      trivial
+    · simp only [chainOffs, List.mem_cons]
+      right
+      have h' := chainOffs_shift rest (base + s0.arms.size) c s off hmem
+      have e1 : base + c + s0.arms.size = base + s0.arms.size + c := by omega
+      rw [e1]
+      exact h'
+
+/-- Every index of the combined chain array belongs to some segment, at that
+segment's cumulative offset. -/
+public theorem chainArms_cases : ∀ (l : List Fmir.Program) (base j : Nat),
+    j - base < (chainArms l).size → base ≤ j →
+    ∃ (s : Fmir.Program) (off i : Nat), (s, off) ∈ chainOffs l base ∧
+      off + i = j ∧ i < s.arms.size
+  | [], base, j, h, _ => by simp [chainArms] at h
+  | s :: rest, base, j, h, hbj => by
+    by_cases hj : j - base < s.arms.size
+    · exact ⟨s, base, j - base, by simp [chainOffs], by omega, hj⟩
+    · have htail : j - (base + s.arms.size) < (chainArms rest).size := by
+        simp only [chainArms, Array.size_append, shiftArms_size] at h
+        omega
+      obtain ⟨s', off', i', hmem, heq, hi⟩ :=
+        chainArms_cases rest (base + s.arms.size) j htail (by omega)
+      refine ⟨s', off', i', ?_, heq, hi⟩
+      simp only [chainOffs, List.mem_cons]
+      right
+      exact hmem
+
+/-- A segment's targets all stay inside the combined chain, counted from its own
+offset. -/
+@[expose] public def ChainTargets (l : List Fmir.Program) : Prop :=
+  ∀ (s : Fmir.Program) (off i : Nat) (a : Fmir.Arm),
+    (s, off) ∈ chainOffs l 0 → s.arms[i]? = some a →
+      (Fmir.InlineFunc.transferTargets a.transfer).all
+        (fun t => decide (off + t < (chainArms l).size)) = true
+
+/-- The combined chain is `Closed` when each segment's targets stay inside it. -/
+public theorem closed_chainArms (l : List Fmir.Program) (ht : ChainTargets l) :
+    Closed (chainArms l) := by
+  intro j a found
+  have hj : j < (chainArms l).size := (Array.getElem?_eq_some_iff.mp found).1
+  obtain ⟨s, off, i, hmem, heq, hi⟩ := chainArms_cases l 0 j (by simpa using hj) (by omega)
+  have hget : (chainArms l)[j]? = (s.arms[i]?).map (shiftArm off) := by
+    rw [← heq]
+    have := chainArms_get l 0 s off i hmem hi
+    simpa using this
+  rw [hget] at found
+  cases hs : s.arms[i]? with
+  | none => simp only [hs] at found; cases found
+  | some b =>
+    simp only [hs, Option.map_some] at found
+    injection found with ha
+    subst ha
+    have t := ht s off i b hmem hs
+    show ((Fmir.InlineFunc.transferTargets (shiftTargets off b.transfer)).all
+      fun x => decide (x < (chainArms l).size)) = true
+    rw [transferTargets_shiftTargets, List.all_map]
+    exact t
+
+
 end Revold.Theorems.SegmentChain
