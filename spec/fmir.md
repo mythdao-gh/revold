@@ -198,6 +198,15 @@ ticked landing run: the landing tick runs the continuation ops, binds the next
 arm's parameters from the jump arguments, and continues at the target for the
 remaining `n` ticks — the chained analogue of `landingRun`. `SegmentChain.run_succ`
 (the `n + 1` tick decomposition) is the induction step it rests on, and
+Two arm arrays that agree below a bound `m` (and whose arms below `m` keep
+their targets below `m`) are interchangeable: `SegmentChain.step_agree_below`
+proves they step identically at any index below `m`, `step_next_below` shows
+such a step stays below `m`, and `run_agree_below` lifts this to a whole run.
+This is what lets a `List Seg` chain be reasoned about through any equivalent
+layout of the same below-`m` prefix — in particular, changing a segment's
+landing transfer (the one arm whose targets leave the bound) cannot affect the
+run inside the bound.
+
 `ChainSeg` records a chain segment as a `Site` plus its landing jump
 (`Seg.program`, with `seg_landing`, `seg_program_size` and `seg_landing_last`
 locating the landing arm at the segment's last index). Dependency-order multi-call splicing (the module-level pass) is still
