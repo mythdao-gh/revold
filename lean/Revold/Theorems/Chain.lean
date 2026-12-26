@@ -47,10 +47,15 @@ public theorem targetsBelow_append (a b : Array Fmir.Arm) (m k : Nat)
     exact all_lt_mono _ k (a.size + k) (hb (i - a.size) arm found) (Nat.le_add_left _ _)
 
 
-/-- A segment sandwiched between a prefix and a suffix runs exactly as the
-segment alone, when the prefix's own targets stay inside the prefix-plus-segment
-region and the segment keeps its targets inside itself. This is the per-segment
-run equation a chain of call sites needs. -/
+/-- A run started outside an arm array traps once (or times out with no ticks). -/
+public theorem run_out_of_range (arms : Array Fmir.Arm) (pc : BlockId) (st : St)
+    (h : arms.size ≤ pc) : ∀ (n : Nat),
+      Fmir.run arms n pc st = (match n with | 0 => .timeout | _ + 1 => .trap .unreachable)
+  | 0 => rfl
+  | n + 1 => by
+    have hn : arms[pc]? = none := Array.getElem?_eq_none_iff.mpr h
+    simp only [Fmir.run, Fmir.step, hn]
+
 public theorem run_segment (pre seg post : Array Fmir.Arm) (n : Nat) (pc : BlockId) (st : St)
     (hseg : TargetsBelow seg seg.size)
     (hpre : TargetsBelow pre (pre.size + seg.size))
