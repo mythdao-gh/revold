@@ -214,7 +214,12 @@ it into a run equation (`Fmir.run (n + m) pc st = Fmir.run m pc' st'`),
 `reaches_trans` composes reaches, `reaches_snoc` appends one step,
 `reaches_one` is a single step, `reaches_of_run` case-splits a run into either a
 reach or a finished outcome, and `run_of_reaches_finished` transports a finished
-outcome back along a reach. This is the bookkeeping the multi-site driver needs
+outcome back along a reach.
+
+`Reaches` is exactly "still running": `reaches_timeout` shows a reach of `n`
+steps has `Fmir.run` timing out at `n` ticks, and `reaches_of_timeout` is the
+converse, so reachability and the tick at which a run is still live are the same
+statement. `reaches_prefix` cuts a reach down to any smaller tick count. This is the bookkeeping the multi-site driver needs
 to chain per-segment runs.
 
 The bound only needs to hold on the prefix: `SegmentChain.PrefixClosed arms m`
