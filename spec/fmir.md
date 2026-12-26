@@ -173,6 +173,16 @@ step equation (continuation ops run, the next segment's dispatch arm binds the
 jump arguments) and `chain_landing_run` lifts it to a whole tick, continuing
 the run in the tail (`run_shift_zero`).
 
+The combined chain carries its own target bound. `transferTargets_shiftTargets`
+shows shifting a transfer maps its targets by the offset; `chainArms_cases`
+splits any in-range chain index into a segment plus its offset and internal
+index (`chainOffs_shift` moves offsets with their base); and `closed_chainArms`
+proves the whole chain is `Closed` when every segment's targets stay inside the
+chain, counted from its own offset (`ChainTargets`). That is the bound
+`RunLocality.run_append_closed` needs for the multi-site driver's arm array,
+where a chained segment's landing jump legitimately points past the segment's
+own end.
+
 For a whole `emitWith` splice, `SegmentChain.emitWith_landing_run` gives the
 ticked landing run: the landing tick runs the continuation ops, binds the next
 arm's parameters from the jump arguments, and continues at the target for the
