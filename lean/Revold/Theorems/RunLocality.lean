@@ -251,4 +251,46 @@ public theorem run_append_closed (p rest : Array Fmir.Arm)
     (fun pc st dst st' h hs => step_next_lt p pc st closed h dst st' hs)
     n pc st bound
 
+/-- A program whose every transfer target stays in range is `Closed`, when read
+as its own arm array. -/
+public theorem closed_of_targetsIn (p : Array Fmir.Arm)
+    (h : ∀ (i : Nat) (a : Fmir.Arm), p[i]? = some a →
+      (Fmir.InlineFunc.transferTargets a.transfer).all (· < p.size) = true) :
+    Closed p := h
+
+/-- A well-formed program (`WellFormed`: `Good`, in-range targets, no checked
+edges) is `Closed`, so its run is isolated in a larger arm array. -/
+public theorem closed_of_wf (p : Fmir.Program)
+    (wf : Revold.Theorems.InlineFunc.WellFormed p) : Closed p.arms :=
+  wf.targetsIn
+
+/-- A lowered splice is `Closed`: `inspect_full` names the lowered callee, and
+`lower_wellFormed` + `emit_wellFormed` supply `WellFormed` for the splice. -/
+public theorem closed_of_lower (funcs : Array Func) (fid : FuncId) (p : Fmir.Program)
+    (lowered : Fmir.InlineFunc.lower funcs fid = some p) : Closed p.arms := by
+  obtain ⟨site, hi, checked, prog⟩ := Revold.Theorems.InlineFunc.lower_inspect funcs fid p lowered
+  obtain ⟨caller, calleeFunc, callee, target, entry, cont, contId, results,
+    hcaller, hcal, hlowered, hsiteCal, hentry, hb0, hcontEq, heparams, hebody, hcparams,
+    hcall, hcont, hparams, hresults, hcontOps, hres, hslots⟩ :=
+    Revold.Theorems.InlineFunc.inspect_full funcs fid site hi
+  have hwf := Revold.Theorems.InlineFunc.emit_wellFormed site checked
+    (Revold.Theorems.InlineFunc.lower_wellFormed site checked calleeFunc
+      (by rw [hsiteCal]; exact hlowered))
+  have hprog : p = site.program := prog.symm
+  rw [hprog]
+  exact closed_of_wf site.program hwf
+
+/-- **Segment isolation.** A checked site's splice runs identically whether or
+not further segments' arms are appended after it, once its callee is itself
+well-formed (which a lowered callee is). -/
+public theorem site_run_append (site : Fmir.InlineFunc.Site) (checked : site.check = true)
+    (calleeWf : Revold.Theorems.InlineFunc.WellFormed site.callee)
+    (rest : Array Fmir.Arm) (n : Nat) (pc : BlockId) (st : Revold.Smir.St)
+    (bound : pc < site.program.arms.size) :
+    Fmir.run (site.program.arms ++ rest) n pc st = Fmir.run site.program.arms n pc st :=
+  run_append_closed site.program.arms rest
+    (closed_of_wf site.program
+      (Revold.Theorems.InlineFunc.emit_wellFormed site checked calleeWf))
+    n pc st bound
+
 end Revold.Theorems.RunLocality
