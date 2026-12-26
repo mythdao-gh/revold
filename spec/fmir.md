@@ -145,7 +145,16 @@ further segments' arms appended). For side-by-side layout each segment's block
 targets must be shifted by its arm-array offset: `ArmShift.shiftTargets` /
 `shiftArm` / `shiftArms` do that (slots, ops and parameters untouched), and
 `targetsBelow_shiftArms` proves a shifted array still keeps every transfer
-target inside its shifted frame. Dependency-order multi-call splicing (the module-level pass) is still
+target inside its shifted frame.
+
+The shift preserves semantics with translated block indices:
+`ArmShift.jump_shift` (a `jump` into a shifted suffix lands on the shifted
+target with the same binder), `ArmShift.step_shift` (a whole step at an
+in-range arm of a shifted segment is the shifted step), and `ArmShift.run_shift`
+(a whole run from an in-range arm equals the unshifted run). On top of that
+`Chain.run_segment`: a shifted segment sandwiched between other segments runs
+exactly as the segment alone, given the prefix's targets stay inside the
+prefix-plus-segment region and the segment is `Closed` relative to itself. Dependency-order multi-call splicing (the module-level pass) is still
 open.
 
 `Site.check` requires every slot a callee names — parameters, instruction
