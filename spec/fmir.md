@@ -167,7 +167,11 @@ exactly that offset, shifted by it (`ArmShift.shiftArms_add` composes the
 shifts, `shiftArms_zero` is the identity at offset zero). The junction out of a
 segment into the next is `jump_chain_cross` / `step_chain_cross`: a jump whose
 target leaves the segment lands in the following segments with the target
-translated back into their own coordinates. Dependency-order multi-call splicing (the module-level pass) is still
+translated back into their own coordinates. A chained segment's landing arm
+therefore hands control to the next segment: `chain_landing_step` gives the
+step equation (continuation ops run, the next segment's dispatch arm binds the
+jump arguments) and `chain_landing_run` lifts it to a whole tick, continuing
+the run in the tail (`run_shift_zero`). Dependency-order multi-call splicing (the module-level pass) is still
 open.
 
 `Site.check` requires every slot a callee names — parameters, instruction
