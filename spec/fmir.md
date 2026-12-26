@@ -134,9 +134,10 @@ landing arms are valid callees for further splicing. Segments can also be laid
 out side by side: `RunLocality.step_append` proves a single step at an in-range
 arm (all of whose transfer targets are in range, `Closed`) is unchanged by
 appended arms — for every transfer form, including `branch`/`select`/
-`selectChecked` — and `RunLocality.run_append` lifts it to a whole run by
-induction on ticks. So the arms of later chain segments do not perturb an
-earlier segment. Dependency-order multi-call splicing (the module-level pass) is still
+`selectChecked` — and `RunLocality.step_next_lt` shows a step from an in-range arm lands in range, and
+`RunLocality.run_append_closed` then gives the hypothesis-free form: for a
+closed prefix, `Fmir.run (p ++ rest) n pc st = Fmir.run p n pc st`. So the arms of
+later chain segments do not perturb an earlier segment. Dependency-order multi-call splicing (the module-level pass) is still
 open.
 
 `Site.check` requires every slot a callee names — parameters, instruction
