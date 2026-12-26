@@ -207,6 +207,14 @@ layout of the same below-`m` prefix — in particular, changing a segment's
 landing transfer (the one arm whose targets leave the bound) cannot affect the
 run inside the bound.
 
+The bound only needs to hold on the prefix: `SegmentChain.PrefixClosed arms m`
+requires the target bound for arms **below** `m` only (the landing arm at index
+`m - 1` may point past `m`), and `step_agree_below_prefix`,
+`step_next_below_prefix` and `run_agree_below_prefix` give the identical
+step/run results under that weaker hypothesis. This is the exact shape a chain
+segment has (`seg_landing_last`): its interior is `PrefixClosed`, its landing
+jump is not.
+
 `ChainSeg` records a chain segment as a `Site` plus its landing jump
 (`Seg.program`, with `seg_landing`, `seg_program_size` and `seg_landing_last`
 locating the landing arm at the segment's last index). Dependency-order multi-call splicing (the module-level pass) is still
