@@ -219,7 +219,15 @@ outcome back along a reach.
 `Reaches` is exactly "still running": `reaches_timeout` shows a reach of `n`
 steps has `Fmir.run` timing out at `n` ticks, and `reaches_of_timeout` is the
 converse, so reachability and the tick at which a run is still live are the same
-statement. `reaches_prefix` cuts a reach down to any smaller tick count. This is the bookkeeping the multi-site driver needs
+statement. `reaches_prefix` cuts a reach down to any smaller tick count.
+
+Reach locality is the reach-level counterpart of run locality:
+`Reaches.reaches_append_closed` shows a reach inside a `Closed` prefix is a
+reach of the prefix alone, and `ChainSeg.reaches_agree_below` shows two arm
+arrays agreeing below a bound have the same reaches inside it (given one is
+`PrefixClosed`). Consequently `ChainSeg.reaches_chain_head`: a reach of the head
+segment's interior — below its landing arm — is a reach of the segment's own
+splice program. This is the bookkeeping the multi-site driver needs
 to chain per-segment runs.
 
 The bound only needs to hold on the prefix: `SegmentChain.PrefixClosed arms m`
