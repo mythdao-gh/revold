@@ -671,4 +671,219 @@ public theorem run_agree_below (a b : Array Fmir.Arm) (m : Nat)
     | trap t => rfl
 
 
+/-- Only the arms below `m` need their targets below `m`. The landing arm of a
+chained segment may point past `m` and is ignored. -/
+@[expose] public def PrefixClosed (arms : Array Fmir.Arm) (m : Nat) : Prop :=
+  ∀ (i : Nat) (a : Fmir.Arm), i < m → arms[i]? = some a →
+    (Fmir.InlineFunc.transferTargets a.transfer).all (· < m) = true
+
+public theorem prefixClosed_of_targetsBelow (arms : Array Fmir.Arm) (m : Nat)
+    (h : TargetsBelow arms m) : PrefixClosed arms m :=
+  fun i a _ found => h i a found
+
+public theorem jump_agree_target2 (a b : Array Fmir.Arm) (d : BlockId) (args : List ValId)
+    (st : St) (h : a[d]? = b[d]?) :
+    Fmir.jump a d args st = Fmir.jump b d args st := by
+  unfold Fmir.jump
+  rw [h]
+
+public theorem step_agree_below_prefix (a b : Array Fmir.Arm) (m : Nat)
+    (hagree : ∀ i, i < m → a[i]? = b[i]?)
+    (ha : PrefixClosed a m)
+    (pc : BlockId) (hpc : pc < m) (st : St) :
+    Fmir.step a pc st = Fmir.step b pc st := by
+  have hpc' : a[pc]? = b[pc]? := hagree pc hpc
+  unfold Fmir.step
+  rw [hpc']
+  cases hap : b[pc]? with
+  | none => rfl
+  | some arm =>
+    simp only
+    have hpa : a[pc]? = some arm := by rw [hpc']; exact hap
+    have aa := ha pc arm hpc hpa
+    cases hr : Smir.runInstrsFrom st arm.ops 0 with
+    | error r => rfl
+    | ok next =>
+      cases ht : arm.transfer with
+      | ret vals => rfl
+      | jump dst args =>
+        simp only [ht, Fmir.InlineFunc.transferTargets, List.all_cons, List.all_nil,
+          Bool.and_true, decide_eq_true_eq] at aa ⊢
+        exact jump_agree_target2 a b dst args next (hagree dst aa)
+      | branch c yes ya no na =>
+        simp only [ht, Fmir.InlineFunc.transferTargets, List.all_cons, List.all_nil,
+          Bool.and_true, Bool.and_eq_true, decide_eq_true_eq] at aa ⊢
+        cases hv : next.env[c]? with
+        | none => rfl
+        | some v =>
+          cases v with
+          | i32 c' =>
+            simp only
+            by_cases hz : (c' != 0) = true
+            · simp only [hz, ite_true]
+              exact jump_agree_target2 a b yes ya next (hagree yes aa.1)
+            · simp only [hz, Bool.false_eq_true, ite_false]
+              exact jump_agree_target2 a b no na next (hagree no aa.2)
+          | _ => rfl
+      | select sel tgts fb args =>
+        simp only [ht, Fmir.InlineFunc.transferTargets, List.all_append, List.all_cons,
+          List.all_nil, Bool.and_true, Bool.and_eq_true, decide_eq_true_eq] at aa ⊢
+        cases hv : next.env[sel]? with
+        | none => rfl
+        | some v =>
+          cases v with
+          | i32 c' =>
+            simp only
+            have hdyn : (tgts[c'.toNat]?.getD fb) < m := by
+              cases hg : tgts[c'.toNat]? with
+              | none => simpa [hg] using aa.2
+              | some d =>
+                simp only [Option.getD_some]
+                exact decide_eq_true_eq.mp (List.all_eq_true.mp aa.1 d (mem_toList hg))
+            exact jump_agree_target2 a b _ args next (hagree _ hdyn)
+          | _ => rfl
+      | selectChecked sel tgts args =>
+        simp only [ht, Fmir.InlineFunc.transferTargets] at aa ⊢
+        cases hv : next.env[sel]? with
+        | none => rfl
+        | some v =>
+          cases v with
+          | i32 c' =>
+            simp only
+            cases hg : tgts[c'.toNat]? with
+            | none => rfl
+            | some t =>
+              cases t with
+              | error r => rfl
+              | ok d =>
+                have hd : d < m := by
+                  have hmem : d ∈ List.filterMap Except.toOption tgts.toList :=
+                    List.mem_filterMap.mpr ⟨.ok d, mem_toList hg, rfl⟩
+                  exact decide_eq_true_eq.mp (List.all_eq_true.mp aa d hmem)
+                exact jump_agree_target2 a b d args next (hagree d hd)
+          | _ => rfl
+
+public theorem step_next_below_prefix (a : Array Fmir.Arm) (m : Nat) (ha : PrefixClosed a m)
+    (pc : BlockId) (hpc : pc < m) (st : St) (dst : BlockId) (st' : St)
+    (hs : Fmir.step a pc st = .next dst st') : dst < m := by
+  unfold Fmir.step at hs
+  cases found : a[pc]? with
+  | none => simp only [found] at hs; cases hs
+  | some arm =>
+    have tin := ha pc arm hpc found
+    simp only [found] at hs
+    cases hr : Smir.runInstrsFrom st arm.ops 0 with
+    | error r => simp only [hr] at hs; cases hs
+    | ok next =>
+      simp only [hr] at hs
+      have hj : ∀ (d : BlockId) (jargs : List ValId) (bound : d < m),
+          Fmir.jump a d jargs next = .next dst st' → d = dst := by
+        intro d jargs bound hjump
+        unfold Fmir.jump at hjump
+        cases hd : a[d]? with
+        | none => simp only [hd] at hjump; cases hjump
+        | some arm2 =>
+          simp only [hd, Option.bind_some] at hjump
+          cases hb : Smir.bindArgs arm2.params jargs next with
+          | none => simp only [hb] at hjump; cases hjump
+          | some b => simp only [hb] at hjump; injection hjump with h1 _
+      cases htr : arm.transfer with
+      | ret vals => simp only [htr] at hs; cases hs
+      | jump d jargs =>
+        simp only [htr] at hs
+        simp only [htr, Fmir.InlineFunc.transferTargets] at tin
+        simp only [List.all_cons, List.all_nil, Bool.and_true, decide_eq_true_eq] at tin
+        have h := hj d jargs tin hs
+        rw [← h]; exact tin
+      | branch cond yes ya no na =>
+        simp only [htr] at hs
+        simp only [htr, Fmir.InlineFunc.transferTargets] at tin
+        simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true,
+          decide_eq_true_eq] at tin
+        cases hcv : next.env[cond]? with
+        | none => simp only [hcv] at hs; cases hs
+        | some v =>
+          cases v with
+          | i32 cv =>
+            by_cases hc : (cv != 0) = true
+            · simp only [hcv, hc, ite_true] at hs
+              have h := hj yes ya tin.1 hs; rw [← h]; exact tin.1
+            · simp only [hcv, hc] at hs
+              have h := hj no na tin.2 hs; rw [← h]; exact tin.2
+          | i64 _ => simp only [hcv] at hs; cases hs
+          | funcref _ => simp only [hcv] at hs; cases hs
+          | externref _ => simp only [hcv] at hs; cases hs
+      | select sel tgts fb args =>
+        simp only [htr] at hs
+        simp only [htr, Fmir.InlineFunc.transferTargets] at tin
+        simp only [List.all_append, List.all_cons, List.all_nil, Bool.and_true,
+          Bool.and_eq_true, decide_eq_true_eq] at tin
+        obtain ⟨hall0, hfb⟩ := tin
+        have hall : ∀ (t : BlockId), t ∈ tgts.toList → t < m := fun t ht2 =>
+          decide_eq_true_eq.mp (List.all_eq_true.mp hall0 t ht2)
+        cases hsv : next.env[sel]? with
+        | none => simp only [hsv] at hs; cases hs
+        | some v =>
+          cases v with
+          | i32 c =>
+            cases hh : tgts[c.toNat]? with
+            | none =>
+              simp only [hsv, hh, Option.getD] at hs
+              have h := hj fb args hfb hs; rw [← h]; exact hfb
+            | some t =>
+              simp only [hsv, hh, Option.getD_some] at hs
+              have ht : t < m := hall t (mem_toList hh)
+              have h := hj t args ht hs; rw [← h]; exact ht
+          | i64 _ => simp only [hsv] at hs; cases hs
+          | funcref _ => simp only [hsv] at hs; cases hs
+          | externref _ => simp only [hsv] at hs; cases hs
+      | selectChecked sel tgts args =>
+        simp only [htr] at hs
+        simp only [htr, Fmir.InlineFunc.transferTargets] at tin
+        cases hsv : next.env[sel]? with
+        | none => simp only [hsv] at hs; cases hs
+        | some v =>
+          cases v with
+          | i32 c =>
+            cases hh : tgts[c.toNat]? with
+            | none => simp only [hsv, hh, Option.getD] at hs; cases hs
+            | some e =>
+              cases e with
+              | error r => simp only [hsv, hh, Option.getD_some] at hs; cases hs
+              | ok d =>
+                simp only [hsv, hh, Option.getD_some] at hs
+                have hb : d < m := by
+                  have hmem : d ∈ List.filterMap Except.toOption tgts.toList :=
+                    List.mem_filterMap.mpr ⟨.ok d, mem_toList hh, rfl⟩
+                  exact decide_eq_true_eq.mp (List.all_eq_true.mp tin d hmem)
+                have h := hj d args hb hs; rw [← h]; exact hb
+          | i64 _ => simp only [hsv] at hs; cases hs
+          | funcref _ => simp only [hsv] at hs; cases hs
+          | externref _ => simp only [hsv] at hs; cases hs
+
+public theorem run_agree_below_prefix (a b : Array Fmir.Arm) (m : Nat)
+    (hagree : ∀ i, i < m → a[i]? = b[i]?)
+    (ha : PrefixClosed a m) :
+    ∀ (n : Nat) (pc : BlockId) (st : St), pc < m →
+      Fmir.run a n pc st = Fmir.run b n pc st := by
+  intro n
+  induction n with
+  | zero => intro pc st _; rfl
+  | succ n ih =>
+    intro pc st hpc
+    rw [run_succ, run_succ]
+    have hstep : Fmir.step a pc st = Fmir.step b pc st :=
+      step_agree_below_prefix a b m hagree ha pc hpc st
+    have hb : PrefixClosed b m := by
+      intro i arm hlt found
+      have hget : b[i]? = a[i]? := (hagree i hlt).symm
+      rw [hget] at found
+      exact ha i arm hlt found
+    rw [hstep]
+    cases hs : Fmir.step b pc st with
+    | next d s => exact ih d s (step_next_below_prefix b m hb pc hpc st d s hs)
+    | ret v mm => rfl
+    | trap t => rfl
+
+
 end Revold.Theorems.SegmentChain
