@@ -141,7 +141,11 @@ later chain segments do not perturb an earlier segment. That bound is
 discharged for actual splices: `RunLocality.closed_of_wf` (a `WellFormed`
 program is `Closed`), `closed_of_lower` (any `InlineFunc.lower` result is
 `Closed`) and `site_run_append` (a checked site's splice runs identically with
-further segments' arms appended). Dependency-order multi-call splicing (the module-level pass) is still
+further segments' arms appended). For side-by-side layout each segment's block
+targets must be shifted by its arm-array offset: `ArmShift.shiftTargets` /
+`shiftArm` / `shiftArms` do that (slots, ops and parameters untouched), and
+`targetsBelow_shiftArms` proves a shifted array still keeps every transfer
+target inside its shifted frame. Dependency-order multi-call splicing (the module-level pass) is still
 open.
 
 `Site.check` requires every slot a callee names — parameters, instruction
