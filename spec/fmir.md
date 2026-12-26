@@ -137,7 +137,11 @@ appended arms — for every transfer form, including `branch`/`select`/
 `selectChecked` — and `RunLocality.step_next_lt` shows a step from an in-range arm lands in range, and
 `RunLocality.run_append_closed` then gives the hypothesis-free form: for a
 closed prefix, `Fmir.run (p ++ rest) n pc st = Fmir.run p n pc st`. So the arms of
-later chain segments do not perturb an earlier segment. Dependency-order multi-call splicing (the module-level pass) is still
+later chain segments do not perturb an earlier segment. That bound is
+discharged for actual splices: `RunLocality.closed_of_wf` (a `WellFormed`
+program is `Closed`), `closed_of_lower` (any `InlineFunc.lower` result is
+`Closed`) and `site_run_append` (a checked site's splice runs identically with
+further segments' arms appended). Dependency-order multi-call splicing (the module-level pass) is still
 open.
 
 `Site.check` requires every slot a callee names — parameters, instruction
