@@ -235,6 +235,14 @@ Reaches also lift and translate: `Reaches.reaches_append_of` lifts a reach of a
 reach-level form of `run_shift_noBound`), and `Reaches.reaches_append_closed` is
 the converse projection.
 
+Reaches simulate into a splice: `SpliceReach.spliceStepNext` lifts any callee
+successor step to index `1 + d` in the embedded state,
+`SpliceReach.spliceReaches` is its reach-level closure, `SpliceReach.spliceStepRet`
+lifts a callee `ret` step onto the landing arm, and `SpliceReach.spliceReaches_ret`
+composes the two (a reach that stops on a `ret` arm reaches the landing arm one
+step later). `SpliceReach.step_ret_inv` inverts a `ret` step to its arm, `step_env_size`
+and `reaches_env_size` record that steps and reaches preserve the environment size.
+
 The two forms of a segment are then interchangeable on the interior:
 `ChainSeg.emit_agree_below` shows `emit` and `emitWith` agree on every arm below
 the landing arm (they differ only in the landing transfer), and
