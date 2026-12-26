@@ -154,7 +154,14 @@ in-range arm of a shifted segment is the shifted step), and `ArmShift.run_shift`
 (a whole run from an in-range arm equals the unshifted run). On top of that
 `Chain.run_segment`: a shifted segment sandwiched between other segments runs
 exactly as the segment alone, given the prefix's targets stay inside the
-prefix-plus-segment region and the segment is `Closed` relative to itself. Dependency-order multi-call splicing (the module-level pass) is still
+prefix-plus-segment region and the segment is `Closed` relative to itself.
+
+`SegmentChain` lays a whole list of segments side by side: `chainArms` puts the
+head segment first and shifts each later segment's targets by the accumulated
+arm count. `targetsBelow_chainArms` shows the chain stays in range when every
+segment does, and `run_chain_head` / `run_chain_tail` give the run equations of
+the head segment and of the shifted tail — the two induction steps of the
+multi-site driver. Dependency-order multi-call splicing (the module-level pass) is still
 open.
 
 `Site.check` requires every slot a callee names — parameters, instruction
