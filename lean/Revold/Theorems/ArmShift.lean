@@ -111,4 +111,143 @@ public theorem targetsBelow_shiftArms (k : Nat) (arms : Array Fmir.Arm) (m : Nat
       rw [Array.toList_map, filterMap_shift_check]
       exact tin
 
+public theorem getElem?_append_shiftArms (pre : Array Fmir.Arm) (seg : Array Fmir.Arm) (j : Nat) :
+    (pre ++ shiftArms pre.size seg)[pre.size + j]? = (seg[j]?).map (shiftArm pre.size) := by
+  rw [Array.getElem?_append_right (Nat.le_add_right _ _)]
+  have hidx : pre.size + j - pre.size = j := by omega
+  rw [hidx, shiftArms_getElem?]
+
+@[expose] public def shiftStep (k : Nat) : Fmir.Step → Fmir.Step
+  | .next d s => .next (k + d) s
+  | .ret v m => .ret v m
+  | .trap t => .trap t
+
+public theorem jump_shift (pre : Array Fmir.Arm) (arms : Array Fmir.Arm) (d : BlockId)
+    (args : List ValId) (st : St) :
+    Fmir.jump (pre ++ shiftArms pre.size arms) (pre.size + d) args st =
+      shiftStep pre.size (Fmir.jump arms d args st) := by
+  unfold Fmir.jump shiftStep
+  rw [getElem?_append_shiftArms]
+  cases h : arms[d]? with
+  | none => simp only [Option.map_none, Option.bind_none]
+  | some a =>
+    simp only [Option.map_some, Option.bind_some, shiftArm]
+    cases Smir.bindArgs a.params args st with
+    | none => rfl
+    | some bound => rfl
+
+private theorem mem_of_getElem? {α : Type} {a : Array α} {i : Nat} {x : α}
+    (h : a[i]? = some x) : x ∈ a.toList := by
+  obtain ⟨hi, he⟩ := Array.getElem?_eq_some_iff.mp h
+  have hm : a[i] ∈ a := Array.getElem_mem hi
+  rw [Array.mem_def] at hm
+  simpa [he] using hm
+
+public theorem step_shift (pre : Array Fmir.Arm) (arms : Array Fmir.Arm) (pc : BlockId)
+    (st : St) (hclosed : TargetsBelow arms arms.size) :
+    Fmir.step (pre ++ shiftArms pre.size arms) (pre.size + pc) st =
+      shiftStep pre.size (Fmir.step arms pc st) := by
+  unfold Fmir.step
+  rw [getElem?_append_shiftArms]
+  cases ha : arms[pc]? with
+  | none => simp only [Option.map_none, shiftStep]
+  | some arm =>
+    simp only [Option.map_some, shiftArm]
+    cases hr : Smir.runInstrsFrom st arm.ops 0 with
+    | error reason => rfl
+    | ok next =>
+      have tin := hclosed pc arm ha
+      cases ht : arm.transfer with
+      | ret values => rfl
+      | jump dst args =>
+        simp only [ht, Fmir.InlineFunc.transferTargets] at tin ⊢
+        simp only [List.all_cons, List.all_nil, Bool.and_true] at tin
+        exact jump_shift pre arms dst args next
+      | branch c yes ya no na =>
+        simp only [ht, shiftTargets, Fmir.InlineFunc.transferTargets] at tin ⊢
+        simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at tin
+        have hyes : yes < arms.size := decide_eq_true_eq.mp tin.1
+        have hno : no < arms.size := decide_eq_true_eq.mp tin.2
+        cases hcv : next.env[c]? with
+        | none => simp only [shiftStep]
+        | some v =>
+          cases v with
+          | i32 c' =>
+            simp only
+            by_cases hz : (c' != 0) = true
+            · simp only [hz, ite_true]
+              exact jump_shift pre arms yes ya next
+            · simp only [hz, Bool.false_eq_true, ite_false]
+              exact jump_shift pre arms no na next
+          | _ => simp only [shiftStep]
+      | select sel tgts fb args =>
+        simp only [ht, shiftTargets, Fmir.InlineFunc.transferTargets] at tin ⊢
+        simp only [List.all_append, List.all_cons, List.all_nil, Bool.and_true,
+          Bool.and_eq_true] at tin
+        obtain ⟨hall, hfb⟩ := tin
+        have hfb' : fb < arms.size := decide_eq_true_eq.mp hfb
+        cases hsv : next.env[sel]? with
+        | none => simp only [shiftStep]
+        | some v =>
+          cases v with
+          | i32 c' =>
+            simp only
+            have hdyn : (tgts[c'.toNat]?.getD fb) < arms.size := by
+              cases hg : tgts[c'.toNat]? with
+              | none => simpa [hg] using hfb'
+              | some d =>
+                simp only [Option.getD_some]
+                exact decide_eq_true_eq.mp
+                  (List.all_eq_true.mp hall d (mem_of_getElem? hg))
+            have hmap : (tgts.map (fun x => pre.size + x))[c'.toNat]?.getD (pre.size + fb) =
+                pre.size + (tgts[c'.toNat]?.getD fb) := by
+              rw [Array.getElem?_map]
+              cases hg : tgts[c'.toNat]? with
+              | none => simp
+              | some d => simp
+            rw [hmap]
+            exact jump_shift pre arms (tgts[c'.toNat]?.getD fb) args next
+          | _ => simp only [shiftStep]
+      | selectChecked sel tgts args =>
+        simp only [ht, shiftTargets, Fmir.InlineFunc.transferTargets] at tin ⊢
+        cases hsv : next.env[sel]? with
+        | none => simp only [shiftStep]
+        | some v =>
+          cases v with
+          | i32 c' =>
+            simp only [Array.getElem?_map]
+            cases hg : tgts[c'.toNat]? with
+            | none =>
+              simp only [Option.map_none, Option.getD_none, shiftStep]
+            | some t =>
+              cases t with
+              | error r =>
+                simp only [Option.map_some, Option.getD_some, Except.map, shiftStep]
+              | ok d =>
+                simp only [Option.map_some, Option.getD_some, Except.map]
+                have hd : d < arms.size := by
+                  have hmem : d ∈ List.filterMap Except.toOption tgts.toList :=
+                    List.mem_filterMap.mpr ⟨.ok d, mem_of_getElem? hg, rfl⟩
+                  exact decide_eq_true_eq.mp (List.all_eq_true.mp tin d hmem)
+                exact jump_shift pre arms d args next
+          | _ => simp only [shiftStep]
+
+
+public theorem run_shift (pre : Array Fmir.Arm) (arms : Array Fmir.Arm)
+    (hclosed : TargetsBelow arms arms.size) :
+    ∀ (n : Nat) (pc : BlockId) (st : St),
+      Fmir.run (pre ++ shiftArms pre.size arms) n (pre.size + pc) st =
+        Fmir.run arms n pc st
+  | 0, _, _ => rfl
+  | n + 1, pc, st => by
+    simp only [Fmir.run]
+    rw [step_shift pre arms pc st hclosed]
+    cases hs : Fmir.step arms pc st with
+    | next d s =>
+      simp only [shiftStep]
+      exact run_shift pre arms hclosed n d s
+    | ret v m => simp only [shiftStep]
+    | trap t => simp only [shiftStep]
+
+
 end Revold.Theorems.ArmShift
