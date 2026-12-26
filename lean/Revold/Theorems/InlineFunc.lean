@@ -397,6 +397,66 @@ public theorem landingStep (p : Fmir.Program) (eargs : List ValId) (dsts : List 
     rw [readPrefixDrop next.env past results (.i32 0) room]
 
 
+/-- `emitWith` keeps the callee's arms at `i + 1`, like `armAt` does for
+`emit`. -/
+public theorem armAtWith (p : Fmir.Program) (callerSlots base landing : Nat)
+    (args : List ValId) (dsts : List ValId) (types : List Ty) (cont : Array Instr)
+    (transfer : Fmir.Transfer) (i : Nat) (arm : Fmir.Arm) (found : p.arms[i]? = some arm) :
+    (Fmir.InlineFunc.emitWith p callerSlots base landing args dsts types cont transfer).arms[
+        i + 1]? =
+      some (shiftArm base 1 landing arm) := by
+  show (((#[⟨[], #[], Fmir.Transfer.jump (1 + p.entry) args⟩] ++
+      p.arms.map (shiftArm base 1 landing)) ++
+      #[⟨dsts.zip types, cont, transfer⟩] : Array Fmir.Arm))[i + 1]? = _
+  have bound : i < p.arms.size := (Array.getElem?_eq_some_iff.mp found).1
+  rw [Array.getElem?_append_left (by
+    simp only [Array.size_append, Array.size_map, Array.size_singleton]
+    omega)]
+  rw [Array.getElem?_append_right (by
+    simp only [Array.size_singleton]
+    omega)]
+  rw [Array.size_singleton, Nat.add_sub_cancel, Array.getElem?_map, found]
+  rfl
+
+/-- `emitWith` arm regions: dispatch, a shifted callee arm, or the landing arm. -/
+public theorem emitWith_region (p : Fmir.Program) (cs landing : Nat) (args : List ValId)
+    (dsts : List ValId) (types : List Ty) (cont : Array Instr) (transfer : Fmir.Transfer)
+    (i : Nat) (a : Fmir.Arm)
+    (found : (Fmir.InlineFunc.emitWith p cs cs landing args dsts types cont transfer).arms[i]? =
+      some a) :
+    (i = 0 ∧ a = ⟨[], #[], .jump (1 + p.entry) args⟩) ∨
+    (∃ (j : Nat) (b : Fmir.Arm), p.arms[j]? = some b ∧ i = j + 1 ∧
+      a = shiftArm cs 1 landing b) ∨
+    (i = p.arms.size + 1 ∧ a = ⟨dsts.zip types, cont, transfer⟩) := by
+  have size : (Fmir.InlineFunc.emitWith p cs cs landing args dsts types cont transfer).arms.size =
+      p.arms.size + 2 := by
+    unfold Fmir.InlineFunc.emitWith; simp; omega
+  have bound : i < p.arms.size + 2 := by
+    rw [← size]; exact (Array.getElem?_eq_some_iff.mp found).1
+  by_cases h0 : i = 0
+  · left
+    refine ⟨h0, ?_⟩
+    subst h0
+    have e := Fmir.InlineFunc.emitWith_entry p cs cs landing args dsts types cont transfer
+    rw [e] at found
+    exact (Option.some.inj found).symm
+  · by_cases hlast : i = p.arms.size + 1
+    · right; right
+      refine ⟨hlast, ?_⟩
+      subst hlast
+      have e := Fmir.InlineFunc.emitWith_landing p cs cs landing args dsts types cont transfer
+      rw [e] at found
+      exact (Option.some.inj found).symm
+    · right; left
+      have hj : i - 1 < p.arms.size := by omega
+      refine ⟨i - 1, p.arms[i - 1]'hj, Array.getElem?_eq_getElem hj, by omega, ?_⟩
+      have e := armAtWith p cs cs landing args dsts types cont transfer (i - 1) (p.arms[i - 1]'hj)
+        (Array.getElem?_eq_getElem hj)
+      have hidx : i - 1 + 1 = i := by omega
+      rw [hidx] at e
+      rw [e] at found
+      exact (Option.some.inj found).symm
+
 /-- A landing arm whose transfer is a jump: the continuation runs against the
 caller prefix and the resulting state (still carrying the suffix) is the target
 of a jump. This is what a *chain* of call sites needs — the landing arm hands
@@ -4167,6 +4227,94 @@ public theorem emit_good (site : Site) (checked : site.check = true) :
     · exact sTrans j b hb
     · exact lTrans
 
+/-- `emitWith` is `Good` when the landing transfer's value operands fit the
+caller frame: the dispatch and shifted-callee arms are unchanged from `emit`,
+and the landing arm's ops and params are the same (only its transfer differs). -/
+public theorem emitWith_good (site : Site) (checked : site.check = true)
+    (transfer : Fmir.Transfer)
+    (tRoom : (transferVals transfer).all (· < site.callerSlots) = true) :
+    Good (Fmir.InlineFunc.emitWith site.callee site.callerSlots site.callerSlots
+      (1 + site.callee.arms.size) site.args site.dsts site.resultTypes
+      site.continuationOps transfer) := by
+  obtain ⟨argsRoom, arity, entryOk, entryBound, dstRoom, unique, resultRoom,
+    contFits, arms⟩ := checkedSite site checked
+  have good := (good_of_check site checked).1
+  have nv : (Fmir.InlineFunc.emitWith site.callee site.callerSlots site.callerSlots
+      (1 + site.callee.arms.size) site.args site.dsts site.resultTypes
+      site.continuationOps transfer).nVals = site.callerSlots + site.callee.nVals := rfl
+  have dOps : Smir.Relocate.fits (site.callerSlots + site.callee.nVals)
+      (#[] : Array Instr) = true := by simp [Smir.Relocate.fits]
+  have dParams : ((([] : List (ValId × Ty)).map Prod.fst).Nodup) ∧
+      ((([] : List (ValId × Ty)).map Prod.fst).all
+        (· < site.callerSlots + site.callee.nVals)) = true := by simp
+  have dTrans : (transferVals (.jump (1 + site.callee.entry) site.args)).all
+      (· < site.callerSlots + site.callee.nVals) = true := by
+    simp only [transferVals]
+    exact all_lt_mono (Nat.le_add_right _ _) argsRoom
+  have lOps : Smir.Relocate.fits (site.callerSlots + site.callee.nVals)
+      site.continuationOps = true :=
+    fits_mono (Nat.le_add_right _ _) site.continuationOps contFits
+  have lParams : ((site.dsts.zip site.resultTypes).map Prod.fst).Nodup ∧
+      ((site.dsts.zip site.resultTypes).map Prod.fst).all
+        (· < site.callerSlots + site.callee.nVals) = true := by
+    have fstEq : (site.dsts.zip site.resultTypes).map Prod.fst = site.dsts := by
+      rw [List.map_fst_zip (by omega)]
+    rw [fstEq]
+    exact ⟨unique.1, all_lt_mono (Nat.le_add_right _ _) dstRoom⟩
+  have lTrans : (transferVals transfer).all (· < site.callerSlots + site.callee.nVals) = true :=
+    all_lt_mono (Nat.le_add_right _ _) tRoom
+  have sOps : ∀ (j : Nat) (b : Fmir.Arm) (hb : site.callee.arms[j]? = some b),
+      Smir.Relocate.fits (site.callerSlots + site.callee.nVals)
+        (shiftArm site.callerSlots 1 (1 + site.callee.arms.size) b).ops = true := by
+    intro j b hb
+    have opsEq : (shiftArm site.callerSlots 1 (1 + site.callee.arms.size) b).ops =
+        b.ops.map (Smir.Relocate.instr site.callerSlots) := rfl
+    rw [opsEq]
+    exact fits_shift site.callerSlots site.callee.nVals b.ops (good.ops j b hb)
+  have sParams : ∀ (j : Nat) (b : Fmir.Arm) (hb : site.callee.arms[j]? = some b),
+      ((shiftArm site.callerSlots 1 (1 + site.callee.arms.size) b).params.map Prod.fst).Nodup ∧
+      ((shiftArm site.callerSlots 1 (1 + site.callee.arms.size) b).params.map Prod.fst).all
+        (· < site.callerSlots + site.callee.nVals) = true := by
+    intro j b hb
+    have h := good.params j b hb
+    have pEq : (shiftArm site.callerSlots 1 (1 + site.callee.arms.size) b).params.map Prod.fst =
+        (b.params.map Prod.fst).map (site.callerSlots + ·) := by
+      unfold shiftArm
+      rw [List.map_map, List.map_map]
+      congr 1
+    rw [pEq]
+    exact ⟨nodup_shift site.callerSlots _ h.1, all_lt_shift site.callerSlots h.2⟩
+  have sTrans : ∀ (j : Nat) (b : Fmir.Arm) (hb : site.callee.arms[j]? = some b),
+      (transferVals (shiftArm site.callerSlots 1 (1 + site.callee.arms.size) b).transfer).all
+        (· < site.callerSlots + site.callee.nVals) = true := by
+    intro j b hb
+    have tEq : (shiftArm site.callerSlots 1 (1 + site.callee.arms.size) b).transfer =
+        shiftTransfer site.callerSlots 1 (1 + site.callee.arms.size) b.transfer := rfl
+    rw [tEq, transferVals_shift]
+    exact all_lt_shift site.callerSlots (good.transferRoom j b hb)
+  refine ⟨?_, ?_, ?_⟩
+  · intro i a found
+    rcases emitWith_region site.callee site.callerSlots (1 + site.callee.arms.size) site.args
+        site.dsts site.resultTypes site.continuationOps transfer i a found with
+      ⟨_, rfl⟩ | ⟨j, b, hb, _, rfl⟩ | ⟨_, rfl⟩
+    · exact dOps
+    · exact sOps j b hb
+    · exact lOps
+  · intro i a found
+    rcases emitWith_region site.callee site.callerSlots (1 + site.callee.arms.size) site.args
+        site.dsts site.resultTypes site.continuationOps transfer i a found with
+      ⟨_, rfl⟩ | ⟨j, b, hb, _, rfl⟩ | ⟨_, rfl⟩
+    · exact dParams
+    · exact sParams j b hb
+    · exact lParams
+  · intro i a found
+    rcases emitWith_region site.callee site.callerSlots (1 + site.callee.arms.size) site.args
+        site.dsts site.resultTypes site.continuationOps transfer i a found with
+      ⟨_, rfl⟩ | ⟨j, b, hb, _, rfl⟩ | ⟨_, rfl⟩
+    · exact dTrans
+    · exact sTrans j b hb
+    · exact lTrans
+
 public theorem blocks_all_lt_of_all_lt_shift {l : List BlockId} {base n m : Nat}
     (h : l.all (· < n) = true) (le : base + n ≤ m) :
     (l.map (base + ·)).all (· < m) = true := by
@@ -4262,6 +4410,70 @@ public theorem emit_targetsIn (site : Site) (checked : site.check = true)
   · -- landing arm
     subst hlast
     simp [transferTargets]
+
+/-- `emitWith` keeps every transfer target inside its own arm array, when the
+landing transfer's targets do. -/
+public theorem emitWith_targetsIn (site : Site) (checked : site.check = true)
+    (calleeNo : NoChecked site.callee)
+    (calleeIn : ∀ (j : Nat) (b : Fmir.Arm), site.callee.arms[j]? = some b →
+      (transferTargets b.transfer).all (· < site.callee.arms.size) = true)
+    (transfer : Fmir.Transfer)
+    (tTargets : (transferTargets transfer).all
+      (· < site.callee.arms.size + 2) = true) :
+    ∀ (i : Nat) (a : Fmir.Arm),
+      (Fmir.InlineFunc.emitWith site.callee site.callerSlots site.callerSlots
+        (1 + site.callee.arms.size) site.args site.dsts site.resultTypes
+        site.continuationOps transfer).arms[i]? = some a →
+      (transferTargets a.transfer).all
+        (· < (Fmir.InlineFunc.emitWith site.callee site.callerSlots site.callerSlots
+          (1 + site.callee.arms.size) site.args site.dsts site.resultTypes
+          site.continuationOps transfer).arms.size) = true := by
+  have psize : (Fmir.InlineFunc.emitWith site.callee site.callerSlots site.callerSlots
+      (1 + site.callee.arms.size) site.args site.dsts site.resultTypes
+      site.continuationOps transfer).arms.size = site.callee.arms.size + 2 := by
+    unfold Fmir.InlineFunc.emitWith; simp; omega
+  have hno := calleeNo
+  unfold NoChecked at hno
+  intro i a found
+  rcases emitWith_region site.callee site.callerSlots (1 + site.callee.arms.size) site.args
+      site.dsts site.resultTypes site.continuationOps transfer i a found with
+    ⟨h0, rfl⟩ | ⟨j, b, hb, hij, rfl⟩ | ⟨hlast, rfl⟩
+  · have eb := entry_bound_of_check site checked
+    subst h0
+    simp only [transferTargets, List.all_cons, List.all_nil, Bool.and_true, decide_eq_true_eq]
+    rw [psize]
+    exact succ_lt_add_two eb
+  · have hin := calleeIn j b hb
+    have hnoB := hno j b hb
+    rw [psize]
+    cases ht : b.transfer with
+    | jump dst args =>
+      simp only [shiftArm, shiftTransfer, ht, transferTargets] at hin ⊢
+      simp only [List.all_cons, List.all_nil, Bool.and_true, decide_eq_true_eq] at hin ⊢
+      exact succ_lt_add_two hin
+    | branch c yes ya no na =>
+      simp only [shiftArm, shiftTransfer, ht, transferTargets] at hin ⊢
+      simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true,
+        decide_eq_true_eq] at hin ⊢
+      exact ⟨succ_lt_add_two hin.1, succ_lt_add_two hin.2⟩
+    | select sel tgts fallback args =>
+      simp only [shiftArm, shiftTransfer, ht, transferTargets] at hin ⊢
+      simp only [List.all_append, List.all_cons, List.all_nil, Bool.and_true,
+        Bool.and_eq_true, decide_eq_true_eq, Array.toList_map, List.all_map] at hin ⊢
+      constructor
+      · rw [← List.all_map]
+        exact blocks_all_lt_of_all_lt_shift (base := 1) (m := site.callee.arms.size + 2)
+          hin.1 (by rw [Nat.add_comm]; exact Nat.le_succ _)
+      · exact succ_lt_add_two hin.2
+    | selectChecked sel tgts args => exact absurd ht (hnoB sel tgts args)
+    | ret vals =>
+      simp only [shiftArm, shiftTransfer, ht, transferTargets]
+      simp only [List.all_cons, List.all_nil, Bool.and_true, decide_eq_true_eq]
+      rw [Nat.add_comm]
+      exact Nat.lt_succ_self _
+  · subst hlast
+    rw [psize]
+    exact tTargets
 
 /-- The three structural invariants `splicedAgrees` needs of a spliced
 program, bundled: a checked site whose callee is well-formed produces a
