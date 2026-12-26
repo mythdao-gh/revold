@@ -119,8 +119,13 @@ a prefix plus an appended callee frame) discharge an outer composition's callee
 simulation. The recognizer also refuses unresolved call graphs: any inspected site has a
 call-free callee (`inspect_callee_callFree`, `lower_callee_callFree`, via
 `FromSmir.lower_callFree`), so a nested call graph is rejected rather than
-spliced. Dependency-order multi-call splicing (the module-level pass) is still
-open.
+spliced. Chaining is prepared: `Fmir.InlineFunc.emitWith` is `emit` with the landing
+arm's transfer as a parameter (`emit` is the `.ret` case,
+`emit_eq_emitWith`), so a chain's landing arm can jump into the next dispatch
+segment instead of returning. `landingJumpStep` gives the step equation and
+`landingJumpNext` its chain-ready form (continuation succeeds, target exists,
+arguments bind ⇒ the landing arm steps to that target with the bound state).
+Dependency-order multi-call splicing (the module-level pass) is still open.
 
 `Site.check` requires every slot a callee names — parameters, instruction
 operands, and *transfer* operands — to lie inside the callee's own frame. This
