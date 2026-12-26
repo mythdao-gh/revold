@@ -42,6 +42,7 @@ public import Revold.Theorems.Relocate
 public import Revold.Theorems.PrefixStable
 public import Revold.Theorems.RunLocality
 public import Revold.Theorems.ArmShift
+public import Revold.Theorems.Chain
 public import Revold.Theorems.InlineLeaf
 public import Revold.Theorems.InlineFunc
 public import Revold.Theorems.Flatten
