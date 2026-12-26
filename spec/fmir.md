@@ -229,6 +229,21 @@ arrays agreeing below a bound have the same reaches inside it (given one is
 segment's interior — below its landing arm — is a reach of the segment's own
 splice program.
 
+A chained segment is not `Closed` at its own size (its landing arm jumps one past
+it), so the module `ExitClosed` replaces the strict bound: `ExitClosed arms m`
+says every arm below `m` has targets at most `m`, and `AgreeUpTo a b m` says two
+arrays agree below `m`, agree on the *parameters* at `m` (a `jump` only reads
+those), and agree on whether arm `m` exists. On that basis: `step_agree_exit`
+(step-level agreement), `step_next_exit` (successors stay at most `m`),
+`ReachesBelow` (reaches whose steps are all taken below `m`) with its
+`ReachesBelow.agree` congruence and `ReachesBelow.reaches` projection,
+`seg_exitClosed`/`seg_exitClosed_below` (a checked site's segment is exit-closed
+at its arm count and at the landing index), `seg_agreeUpTo` (its `emit` and
+chained forms agree up to the landing index), and the segment reach transfers
+`emit_reaches_chainSeg` (an `emit`-form bounded reach is a reach of the chained
+program), `seg_emit_reaches` (the converse), and `reaches_chain_lift` (a head
+segment's interior reach lifts into the chain array).
+
 Reaches also lift and translate: `Reaches.reaches_append_of` lifts a reach of a
 `Closed` prefix into any array with arms appended after it,
 `Reaches.reaches_shift_of` translates a reach forward along a shift (the
