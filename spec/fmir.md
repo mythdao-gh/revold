@@ -207,6 +207,16 @@ layout of the same below-`m` prefix — in particular, changing a segment's
 landing transfer (the one arm whose targets leave the bound) cannot affect the
 run inside the bound.
 
+`Reaches` records the intermediate states of a run (which `Fmir.run` cannot,
+since it returns only a finished outcome): `Reaches arms n pc st pc' st'` means
+`n` steps from `(pc, st)` land exactly on `(pc', st')`. `run_of_reaches` turns
+it into a run equation (`Fmir.run (n + m) pc st = Fmir.run m pc' st'`),
+`reaches_trans` composes reaches, `reaches_snoc` appends one step,
+`reaches_one` is a single step, `reaches_of_run` case-splits a run into either a
+reach or a finished outcome, and `run_of_reaches_finished` transports a finished
+outcome back along a reach. This is the bookkeeping the multi-site driver needs
+to chain per-segment runs.
+
 The bound only needs to hold on the prefix: `SegmentChain.PrefixClosed arms m`
 requires the target bound for arms **below** `m` only (the landing arm at index
 `m - 1` may point past `m`), and `step_agree_below_prefix`,
