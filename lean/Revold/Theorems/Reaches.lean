@@ -97,4 +97,55 @@ public theorem run_of_reaches_finished (arms : Array Fmir.Arm)
   rw [run_of_reaches arms r m, h]
 
 
+/-- A reach of `n` steps means the run has not finished within `n` ticks, i.e.
+it times out at exactly `n` ticks. -/
+public theorem reaches_timeout (arms : Array Fmir.Arm) :
+    ∀ {n : Nat} {pc : BlockId} {st : St} {pc' : BlockId} {st' : St},
+      Reaches arms n pc st pc' st' → Fmir.run arms n pc st = .timeout
+  | n, pc, st, pc', st', r => by
+    have h := run_of_reaches arms r 0
+    simpa only [Nat.add_zero, Fmir.run] using h
+
+
+/-- The converse: a run that times out at `n` ticks is a reach of `n` steps. -/
+public theorem reaches_of_timeout (arms : Array Fmir.Arm) :
+    ∀ (n : Nat) (pc : BlockId) (st : St),
+      Fmir.run arms n pc st = .timeout →
+        ∃ pc' st', Reaches arms n pc st pc' st'
+  | 0, pc, st, _ => ⟨pc, st, Reaches.zero pc st⟩
+  | n + 1, pc, st, h => by
+    simp only [Fmir.run] at h
+    cases hs : Fmir.step arms pc st with
+    | next d s =>
+      rw [hs] at h
+      obtain ⟨pc', st', r⟩ := reaches_of_timeout arms n d s h
+      exact ⟨pc', st', Reaches.succ hs r⟩
+    | ret v m => rw [hs] at h; cases h
+    | trap t => rw [hs] at h; cases h
+
+
+/-- A reach of `n` steps restricts to a reach of any earlier tick count. -/
+private theorem reaches_prefix_aux (arms : Array Fmir.Arm) :
+    ∀ (n : Nat) (pc : BlockId) (st : St) (pc' : BlockId) (st' : St),
+      Reaches arms n pc st pc' st' → ∀ (m : Nat), m ≤ n →
+        ∃ pc1 st1, Reaches arms m pc st pc1 st1
+  | n, pc, st, pc', st', r, m, hm => by
+    induction r generalizing m with
+    | zero =>
+      have hm0 : m = 0 := by omega
+      subst hm0
+      exact ⟨_, _, Reaches.zero _ _⟩
+    | @succ k pc0 st0 d s pc1 st1 hstep r' ih =>
+      cases m with
+      | zero => exact ⟨_, _, Reaches.zero _ _⟩
+      | succ m' =>
+        obtain ⟨pc2, st2, r2⟩ := ih m' (by omega)
+        exact ⟨pc2, st2, Reaches.succ hstep r2⟩
+
+public theorem reaches_prefix (arms : Array Fmir.Arm) {n : Nat} {pc : BlockId} {st : St}
+    {pc' : BlockId} {st' : St} (r : Reaches arms n pc st pc' st') (m : Nat) (hm : m ≤ n) :
+    ∃ pc1 st1, Reaches arms m pc st pc1 st1 :=
+  reaches_prefix_aux arms n pc st pc' st' r m hm
+
+
 end Revold.Theorems.Reaches
