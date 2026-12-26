@@ -80,4 +80,21 @@ public theorem reaches_of_run (arms : Array Fmir.Arm) :
     | trap t => right; right; left; exact ⟨t, by simp only [Fmir.run, hs]⟩
 
 
+/-- Reaching a state and then stepping once reaches the step's target. -/
+public theorem reaches_snoc {arms : Array Fmir.Arm} {n : Nat} {pc : BlockId} {st : St}
+    {pc1 : BlockId} {st1 : St} (r : Reaches arms n pc st pc1 st1)
+    {d : BlockId} {s : St} (h : Fmir.step arms pc1 st1 = .next d s) :
+    Reaches arms (n + 1) pc st d s := by
+  have := reaches_trans r (Reaches.succ h (Reaches.zero d s))
+  simpa only [Nat.add_one] using this
+
+/-- A run that reaches a state whose continuation is a finished outcome yields
+that outcome at the combined tick count. -/
+public theorem run_of_reaches_finished (arms : Array Fmir.Arm)
+    {n : Nat} {pc : BlockId} {st : St} {pc' : BlockId} {st' : St}
+    (r : Reaches arms n pc st pc' st') (m : Nat) {o : Res}
+    (h : Fmir.run arms m pc' st' = o) : Fmir.run arms (n + m) pc st = o := by
+  rw [run_of_reaches arms r m, h]
+
+
 end Revold.Theorems.Reaches
