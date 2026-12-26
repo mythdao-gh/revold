@@ -167,4 +167,39 @@ public theorem reaches_append_closed (p rest : Array Fmir.Arm) {n : Nat}
     exact Reaches.succ hstep' (ih hd)
 
 
+/-- A reach of a segment lifts into a shifted copy of it, with indices
+translated forward by the prefix's size. This is the reach-level form of
+`run_shift_noBound`. -/
+public theorem reaches_shift_of (pre arms : Array Fmir.Arm) {n : Nat}
+    {pc : BlockId} {st : St} {pc' : BlockId} {st' : St}
+    (r : Reaches arms n pc st pc' st') :
+    Reaches (pre ++ Revold.Theorems.ArmShift.shiftArms pre.size arms) n (pre.size + pc) st
+      (pre.size + pc') st' := by
+  induction r with
+  | zero => exact .zero _ _
+  | @succ k pc0 st0 d s pc1 st1 hstep r' ih =>
+    refine .succ ?_ ih
+    rw [Revold.Theorems.ArmShift.step_shift_noBound pre arms pc0 st0, hstep]
+    rfl
+
+
+/-- A reach inside a `Closed` prefix is a reach of any array with arms appended
+after it. This is the forward direction the multi-site driver needs (a segment's
+interior reach lifts into the chain array). -/
+public theorem reaches_append_of (p rest : Array Fmir.Arm) {n : Nat}
+    {pc : BlockId} {st : St} {pc' : BlockId} {st' : St}
+    (r : Reaches p n pc st pc' st')
+    (closed : Revold.Theorems.RunLocality.Closed p) (bound : pc < p.size) :
+    Reaches (p ++ rest) n pc st pc' st' := by
+  induction r with
+  | zero => exact .zero _ _
+  | @succ k pc0 st0 d s pc1 st1 hstep r' ih =>
+    have hstep' : Fmir.step (p ++ rest) pc0 st0 = .next d s := by
+      rw [Revold.Theorems.RunLocality.step_append p rest pc0 st0 closed bound]
+      exact hstep
+    have hd : d < p.size :=
+      Revold.Theorems.RunLocality.step_next_lt p pc0 st0 closed bound d s hstep
+    exact .succ hstep' (ih hd)
+
+
 end Revold.Theorems.Reaches
