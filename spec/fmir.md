@@ -130,8 +130,12 @@ A splice with a parameterised landing transfer is itself well-formed:
 the `emit` results for `emitWith`, under the landing transfer's own room
 (`transferVals transfer` below the caller slots) and target bounds
 (`transferTargets transfer` inside the arm array). So a chain's intermediate
-landing arms are valid callees for further splicing. Dependency-order
-multi-call splicing (the module-level pass) is still open.
+landing arms are valid callees for further splicing. Segments can also be laid
+out side by side: `RunLocality.run_append` proves that a run staying inside a
+prefix of the arm array is unaffected by appended arms (`Closed` bounds every
+transfer target), so the arms of later chain segments do not perturb an earlier
+segment. Dependency-order multi-call splicing (the module-level pass) is still
+open.
 
 `Site.check` requires every slot a callee names — parameters, instruction
 operands, and *transfer* operands — to lie inside the callee's own frame. This
