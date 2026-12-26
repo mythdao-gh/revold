@@ -8,6 +8,7 @@ locates its landing arm (the arm just before the segment's end).
 
 module
 public import Revold.Theorems.SegmentChain
+public import Revold.Theorems.Reaches
 public import Revold.Theorems.InlineFunc
 
 set_option autoImplicit false
@@ -17,6 +18,7 @@ open Revold.Smir
 open Revold.Theorems.ArmShift
 open Revold.Theorems.RunLocality
 open Revold.Theorems.SegmentChain
+open Revold.Theorems.Reaches
 
 /-- A chain segment: a site plus the `emitWith` landing jump into the next
 segment, at the given slot offset and arm offset. -/
@@ -81,5 +83,47 @@ public theorem seg_chain_landing_run (sg : Seg) (tail : List Fmir.Program) (n : 
   exact Revold.Theorems.SegmentChain.chain_landing_run_free sg.program.arms (chainArms tail)
     n st _ sg.site.continuationOps sg.landingArgs hfound
 
-end Revold.Theorems.ChainSeg
+/-- Two arm arrays agreeing below `m`, with one `PrefixClosed`, have the same
+reaches inside the bound. -/
+public theorem reaches_agree_below (a b : Array Fmir.Arm) (m : Nat)
+    (hagree : ∀ i, i < m → a[i]? = b[i]?) (ha : PrefixClosed a m) {n : Nat}
+    {pc : BlockId} {st : St} {pc' : BlockId} {st' : St}
+    (r : Reaches a n pc st pc' st') (hpc : pc < m) :
+    Reaches b n pc st pc' st' := by
+  induction r with
+  | zero => exact .zero (arms := b) _ _
+  | @succ k pc0 st0 d s pc1 st1 hstep r' ih =>
+    have hstepA : Fmir.step a pc0 st0 = .next d s := hstep
+    have hstepB : Fmir.step b pc0 st0 = .next d s := by
+      have h := step_agree_below_prefix a b m hagree ha pc0 hpc st0
+      rw [← h]
+      exact hstepA
+    have hd : d < m := step_next_below_prefix a m ha pc0 hpc st0 d s hstepA
+    exact .succ hstepB (ih hd)
 
+/-- A reach of the head segment's interior (below its landing arm) is a reach of
+the segment's own splice program. -/
+public theorem reaches_chain_head (sg : Seg) (tail : List Fmir.Program) {n : Nat}
+    {pc : BlockId} {st : St} {pc' : BlockId} {st' : St}
+    (r : Reaches (chainArms (sg.program :: tail)) n pc st pc' st')
+    (hclosed : PrefixClosed sg.program.arms (sg.program.arms.size - 1))
+    (hbound : pc < sg.program.arms.size - 1) :
+    Reaches sg.program.arms n pc st pc' st' :=
+  reaches_agree_below (chainArms (sg.program :: tail)) sg.program.arms
+    (sg.program.arms.size - 1)
+    (fun i hi => by
+      show (sg.program.arms ++ shiftArms sg.program.arms.size (chainArms tail))[i]? =
+        sg.program.arms[i]?
+      rw [Array.getElem?_append_left (by omega)])
+    (by
+      intro i arm hi found
+      have hget : (chainArms (sg.program :: tail))[i]? = sg.program.arms[i]? := by
+        show (sg.program.arms ++ shiftArms sg.program.arms.size (chainArms tail))[i]? =
+          sg.program.arms[i]?
+        rw [Array.getElem?_append_left (by omega)]
+      rw [hget] at found
+      exact hclosed i arm hi found)
+    r hbound
+
+
+end Revold.Theorems.ChainSeg

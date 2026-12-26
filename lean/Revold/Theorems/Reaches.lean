@@ -148,4 +148,23 @@ public theorem reaches_prefix (arms : Array Fmir.Arm) {n : Nat} {pc : BlockId} {
   reaches_prefix_aux arms n pc st pc' st' r m hm
 
 
+/-- Reach locality: a reach inside a `Closed` prefix is a reach of the prefix
+alone. This is the reach-level counterpart of `run_append_closed`. -/
+public theorem reaches_append_closed (p rest : Array Fmir.Arm) {n : Nat}
+    {pc : BlockId} {st : St} {pc' : BlockId} {st' : St}
+    (r : Reaches (p ++ rest) n pc st pc' st')
+    (closed : Revold.Theorems.RunLocality.Closed p) (bound : pc < p.size) :
+    Reaches p n pc st pc' st' := by
+  induction r with
+  | zero => exact Reaches.zero (arms := p) _ _
+  | @succ k pc0 st0 d s pc1 st1 hstep r' ih =>
+    have hstep' : Fmir.step p pc0 st0 = .next d s := by
+      have h := Revold.Theorems.RunLocality.step_append p rest pc0 st0 closed bound
+      rw [h] at hstep
+      exact hstep
+    have hd : d < p.size :=
+      Revold.Theorems.RunLocality.step_next_lt p pc0 st0 closed bound d s hstep'
+    exact Reaches.succ hstep' (ih hd)
+
+
 end Revold.Theorems.Reaches
