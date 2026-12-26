@@ -378,7 +378,7 @@ open Revold.Theorems.Reaches
 open Revold.Theorems.InlineFunc
 open Fmir.InlineFunc (emit)
 
-private theorem step_env_size (arms : Array Fmir.Arm) (pc : BlockId) (st : St)
+public theorem step_env_size (arms : Array Fmir.Arm) (pc : BlockId) (st : St)
     (d : BlockId) (s : St) (h : Fmir.step arms pc st = .next d s) :
     s.env.size = st.env.size := by
   unfold Fmir.step at h
@@ -494,7 +494,7 @@ private theorem step_env_size (arms : Array Fmir.Arm) (pc : BlockId) (st : St)
           | _ => rw [rd] at h; cases h
       | ret vals => simp only [tr] at h; cases h
 
-private theorem step_pc_lt (arms : Array Fmir.Arm) {pc : BlockId} {st : St}
+public theorem step_pc_lt (arms : Array Fmir.Arm) {pc : BlockId} {st : St}
     {d : BlockId} {s : St} (h : Fmir.step arms pc st = .next d s) :
     pc < arms.size := by
   unfold Fmir.step at h
@@ -524,5 +524,186 @@ public theorem spliceReaches (before after : Array Value) (p : Fmir.Program)
       (spliceStepNext before after p eargs dsts types cont results
         good p0 hb0 st0 size d s hstep)
       (ih hsize)
+
+/-- A callee `ret` step corresponds to a spliced step onto the landing arm with
+the caller's destinations bound, provided the result type check passes. -/
+public theorem spliceStepRet (before after : Array Value) (p : Fmir.Program)
+    (eargs : List ValId) (dsts : List ValId) (types : List Ty) (cont : Array Instr)
+    (results : List ValId) (good : Good p) (bid : BlockId)
+    (callee next : St) (a : Fmir.Arm) (found : p.arms[bid]? = some a)
+    (fits : Smir.Relocate.fits callee.env.size a.ops = true)
+    (ran : runInstrsFrom callee a.ops 0 = .ok next)
+    (size : callee.env.size = p.nVals)
+    (vids : List ValId) (tr : a.transfer = .ret vids)
+    (dstsRoom : dsts.all (· < before.size) = true) (unique : dsts.Nodup)
+    (arity : dsts.length = types.length)
+    (typed : (vids.map (fun id => next.env[id]?.getD (.i32 0))).map Value.ty = types)
+    (bound : St)
+    (hbind : Smir.bindDsts ⟨before, next.mem⟩ dsts
+      (vids.map (fun id => next.env[id]?.getD (.i32 0))) = some bound) :
+    Fmir.step (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
+        (1 + bid) (Revold.Theorems.Relocate.embed before after callee) =
+      .next (p.arms.size + 1) (Revold.Theorems.Relocate.embed bound.env after next) := by
+  have rc := returnCase before after p eargs dsts types cont results good bid callee next a
+    found fits ran size vids tr dstsRoom unique arity
+  rw [rc]
+  simp only [typed, hbind, ite_true]
+
+
+/-- A reach preserves the environment size. -/
+public theorem reaches_env_size (arms : Array Fmir.Arm) :
+    ∀ {n : Nat} {pc : BlockId} {st : St} {pc' : BlockId} {st' : St},
+      Reaches arms n pc st pc' st' → st'.env.size = st.env.size
+  | _, _, _, _, _, .zero _ _ => rfl
+  | _, _, _, _, _, .succ hstep r' => by
+    rw [reaches_env_size arms r', Revold.Theorems.SpliceReach.step_env_size arms _ _ _ _ hstep]
+
+/-- A step that returns came from an arm whose transfer is a `ret`. -/
+public theorem step_ret_inv (arms : Array Fmir.Arm) (pc : BlockId) (st : St)
+    (vals : List Value) (mem : ByteArray)
+    (h : Fmir.step arms pc st = .ret vals mem) :
+    ∃ (a : Fmir.Arm) (next : St) (vids : List ValId),
+      arms[pc]? = some a ∧ a.transfer = .ret vids ∧
+      runInstrsFrom st a.ops 0 = .ok next ∧
+      vals = vids.map (fun id => next.env[id]?.getD (.i32 0)) ∧
+      mem = next.mem := by
+  unfold Fmir.step at h
+  cases ha : arms[pc]? with
+  | none => simp only [ha] at h; cases h
+  | some a =>
+    simp only [ha] at h
+    cases hr : runInstrsFrom st a.ops 0 with
+    | error t => simp only [hr] at h; cases h
+    | ok next =>
+      simp only [hr] at h
+      cases tr : a.transfer with
+      | jump target jargs =>
+        simp only [tr] at h
+        unfold Fmir.jump at h
+        cases ht : arms[target]? with
+        | none => simp only [ht, Option.bind_none] at h; cases h
+        | some b =>
+          simp only [ht, Option.bind_some] at h
+          cases hb : Smir.bindArgs b.params jargs next with
+          | none => simp only [hb] at h; cases h
+          | some bound => simp only [hb] at h; cases h
+      | branch cond yes ya no na =>
+        simp only [tr] at h
+        cases rd : next.env[cond]? with
+        | none => simp only [rd] at h; cases h
+        | some v =>
+          cases v with
+          | i32 c =>
+            simp only [rd] at h
+            by_cases hc : (c != 0) = true
+            · simp only [hc, ite_true] at h
+              unfold Fmir.jump at h
+              cases ht : arms[yes]? with
+              | none => simp only [ht, Option.bind_none] at h; cases h
+              | some b =>
+                simp only [ht, Option.bind_some] at h
+                cases hb : Smir.bindArgs b.params ya next with
+                | none => simp only [hb] at h; cases h
+                | some bound => simp only [hb] at h; cases h
+            · have z : (c != 0) = false := Bool.eq_false_iff.mpr hc
+              simp only [z, Bool.false_eq_true, ite_false] at h
+              unfold Fmir.jump at h
+              cases ht : arms[no]? with
+              | none => simp only [ht, Option.bind_none] at h; cases h
+              | some b =>
+                simp only [ht, Option.bind_some] at h
+                cases hb : Smir.bindArgs b.params na next with
+                | none => simp only [hb] at h; cases h
+                | some bound => simp only [hb] at h; cases h
+          | _ => simp only [rd] at h; cases h
+      | select sel targets fallback sargs =>
+        simp only [tr] at h
+        cases rd : next.env[sel]? with
+        | none => simp only [rd] at h; cases h
+        | some v =>
+          cases v with
+          | i32 c =>
+            simp only [rd] at h
+            simp only [Fmir.jump] at h
+            cases ht : arms[targets[c.toNat]?.getD fallback]? with
+            | none => simp only [ht, Option.bind_none] at h; cases h
+            | some b =>
+              simp only [ht, Option.bind_some] at h
+              cases hb : Smir.bindArgs b.params sargs next with
+              | none => simp only [hb] at h; cases h
+              | some bound => simp only [hb] at h; cases h
+          | _ => simp only [rd] at h; cases h
+      | selectChecked sel targets sargs =>
+        simp only [tr] at h
+        cases rd : next.env[sel]? with
+        | none => simp only [rd] at h; cases h
+        | some v =>
+          cases v with
+          | i32 c =>
+            simp only [rd] at h
+            cases hk : targets[c.toNat]?.getD (.error .undefinedElem) with
+            | error t => simp only [hk] at h; cases h
+            | ok tg =>
+              simp only [hk] at h
+              simp only [Fmir.jump] at h
+              cases ht : arms[tg]? with
+              | none => simp only [ht, Option.bind_none] at h; cases h
+              | some b =>
+                simp only [ht, Option.bind_some] at h
+                cases hb : Smir.bindArgs b.params sargs next with
+                | none => simp only [hb] at h; cases h
+                | some bound => simp only [hb] at h; cases h
+          | _ => simp only [rd] at h; cases h
+      | ret vids =>
+        simp only [tr] at h
+        injection h with hv hm
+        exact ⟨a, next, vids, rfl, tr, hr, hv.symm, hm.symm⟩
+
+/-- A callee reach that stops on a `ret` arm reaches the spliced landing arm one
+step later, with the caller's destinations bound. -/
+public theorem spliceReaches_ret (before after : Array Value) (p : Fmir.Program)
+    (eargs : List ValId) (dsts : List ValId) (types : List Ty) (cont : Array Instr)
+    (results : List ValId) (good : Good p) {n : Nat} {pc : BlockId} {st : St}
+    {bid : BlockId} {callee : St}
+    (r : Reaches p.arms n pc st bid callee)
+    (initSize : st.env.size = p.nVals)
+    (vals : List Value) (mem : ByteArray)
+    (hret : Fmir.step p.arms bid callee = .ret vals mem)
+    (dstsRoom : dsts.all (· < before.size) = true) (unique : dsts.Nodup)
+    (arity : dsts.length = types.length)
+    (typed : vals.map Value.ty = types)
+    (bound : St) (hbind : Smir.bindDsts ⟨before, mem⟩ dsts vals = some bound) :
+    ∃ next : St,
+      Reaches (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
+        (n + 1) (1 + pc) (Revold.Theorems.Relocate.embed before after st)
+        (p.arms.size + 1) (Revold.Theorems.Relocate.embed bound.env after next) := by
+  obtain ⟨a, next, vids, ha, tr, hr, hv, hm⟩ := step_ret_inv p.arms bid callee vals mem hret
+  have hb : bid < p.arms.size := (Array.getElem?_eq_some_iff.mp ha).1
+  have found : p.arms[bid]? = some p.arms[bid] := Array.getElem?_eq_getElem hb
+  have aeq : p.arms[bid] = a := by rw [found] at ha; injection ha
+  subst aeq
+  have roomSize : callee.env.size = p.nVals := by
+    have h := reaches_env_size p.arms r
+    rw [h]; exact initSize
+  have fits : Smir.Relocate.fits callee.env.size p.arms[bid].ops = true := by
+    rw [roomSize]; exact good.ops bid p.arms[bid] found
+  have rc := returnCase before after p eargs dsts types cont results good bid callee next
+    p.arms[bid] found fits hr roomSize vids tr dstsRoom unique arity
+  have htyped' : (vids.map (fun id => next.env[id]?.getD (.i32 0))).map Value.ty = types := by
+    rw [← hv]; exact typed
+  have hbindN : Smir.bindDsts ⟨before, next.mem⟩ dsts
+      (vids.map (fun id => next.env[id]?.getD (.i32 0))) = some bound := by
+    rw [← hm, ← hv]; exact hbind
+  have stepEq : Fmir.step
+      (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
+      (1 + bid) (Revold.Theorems.Relocate.embed before after callee) =
+      .next (p.arms.size + 1) (Revold.Theorems.Relocate.embed bound.env after next) := by
+    rw [rc]
+    simp only [htyped', hbindN, ite_true]
+  refine ⟨next, ?_⟩
+  exact reaches_snoc (spliceReaches before after p eargs dsts types cont results good r initSize)
+    stepEq
+
+
 
 end Revold.Theorems.SpliceReach
