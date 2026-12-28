@@ -14,6 +14,7 @@ directions.
 
 module
 public import Revold.Theorems.ChainSeg
+public import Revold.Theorems.SpliceReach
 
 set_option maxHeartbeats 600000
 set_option autoImplicit false
@@ -397,13 +398,12 @@ public theorem seg_emit_reaches (sg : Seg) {n : Nat} {pc : BlockId} {st : St}
 
 
 
-/-- A reach all of whose *steps* are taken at indices below `m` (its final state
-may be at `m`). A chain segment's interior reach has this shape: every step is at
-a dispatch or relocated callee arm, and the last one lands on the landing arm. -/
+/-- A reach all of whose *steps* are taken at indices below `m`. Its final state
+may be at `m`: a chain segment's interior reach ends on the landing arm, whose
+index is `m`. This is exactly what the splice simulation produces. -/
 public inductive ReachesBelow (arms : Array Fmir.Arm) (m : Nat) :
     (n : Nat) → (pc : BlockId) → (st : St) → (pc' : BlockId) → (st' : St) → Prop
-  | zero (pc : BlockId) (st : St) (hpc : pc < m) :
-      ReachesBelow arms m 0 pc st pc st
+  | zero (pc : BlockId) (st : St) : ReachesBelow arms m 0 pc st pc st
   | succ {n : Nat} {pc : BlockId} {st : St} {d : BlockId} {s : St}
       {pc' : BlockId} {st' : St}
       (hpc : pc < m) (hstep : Fmir.step arms pc st = .next d s)
@@ -414,17 +414,18 @@ public inductive ReachesBelow (arms : Array Fmir.Arm) (m : Nat) :
 public theorem ReachesBelow.reaches {arms : Array Fmir.Arm} {m : Nat} :
     ∀ {n : Nat} {pc : BlockId} {st : St} {pc' : BlockId} {st' : St},
       ReachesBelow arms m n pc st pc' st' → Reaches arms n pc st pc' st'
-  | _, _, _, _, _, .zero _ _ _ => .zero _ _
+  | _, _, _, _, _, .zero _ _ => .zero _ _
   | _, _, _, _, _, .succ _ hstep r => .succ hstep r.reaches
 
-/-- Its final state is at most `m` when the array is exit-closed there. -/
-public theorem ReachesBelow.last_le {arms : Array Fmir.Arm} {m : Nat}
-    (ha : ExitClosed arms m) :
-    ∀ {n : Nat} {pc : BlockId} {st : St} {pc' : BlockId} {st' : St},
-      ReachesBelow arms m n pc st pc' st' → pc' ≤ m
-  | _, _, _, _, _, .zero _ _ hpc => Nat.le_of_lt hpc
-  | _, _, _, _, _, .succ _ _ r =>
-    ReachesBelow.last_le ha r
+/-- Append one more step below `m` to a bounded reach. -/
+public theorem ReachesBelow.snoc {arms : Array Fmir.Arm} {m : Nat} :
+    ∀ {n : Nat} {pc : BlockId} {st : St} {pc1 : BlockId} {st1 : St},
+      ReachesBelow arms m n pc st pc1 st1 → pc1 < m →
+      ∀ {d : BlockId} {s : St}, Fmir.step arms pc1 st1 = .next d s →
+        ReachesBelow arms m (n + 1) pc st d s
+  | _, _, _, _, _, .zero _ _, hpc1, _, _, h => .succ hpc1 h (.zero _ _)
+  | _, _pc, _st, _, _, .succ hpc hstep r, hpc1, _, _, h =>
+    .succ hpc hstep (ReachesBelow.snoc r hpc1 h)
 
 /-- Two exit-closed arm arrays agreeing up to `m` and on the parameters at `m`
 have the same bounded reaches. -/
@@ -434,7 +435,7 @@ public theorem ReachesBelow.agree (a b : Array Fmir.Arm) (m : Nat)
     (r : ReachesBelow a m n pc st pc' st') :
     ReachesBelow b m n pc st pc' st' := by
   induction r with
-  | zero pc st hpc => exact .zero pc st hpc
+  | zero pc st => exact .zero pc st
   | @succ k pc st d s pc' st' hpc hstep r' ih =>
     exact .succ hpc (by
       have h := step_agree_exit a b m hagree ha pc hpc st
@@ -538,5 +539,164 @@ public theorem emit_reaches_chainSeg (sg : Seg) (checked : sg.site.check = true)
       (1 + sg.site.callee.arms.size) sg.site.args sg.site.dsts sg.site.resultTypes
       sg.site.continuationOps sg.site.results).arms
     sg.program.arms _ hagree hexitE hbelow).reaches
+
+
+
+/-! ### Bounded splice reaches and segment lifting -/
+
+open Revold.Smir
+open Revold.Theorems.Reaches
+open Revold.Theorems.SpliceReach
+open Revold.Theorems.ExitClosed
+open Revold.Theorems.InlineFunc
+open Fmir.InlineFunc (emit)
+
+/-- `1 + i < n + 1` when `i < n`. -/
+public theorem one_add_lt {i n : Nat} (h : i < n) : 1 + i < n + 1 := by
+  rw [Nat.add_comm 1 i]
+  exact Nat.succ_lt_succ h
+
+/-- A callee reach's first state has an in-range index, given its end state does. -/
+public theorem reach_start_lt {arms : Array Fmir.Arm} {n : Nat} {pc : BlockId} {st : St}
+    {pc' : BlockId} {st' : St} (r : Reaches arms n pc st pc' st')
+    (hend : pc' < arms.size) : pc < arms.size := by
+  cases r with
+  | zero => exact hend
+  | succ hstep _ => exact step_pc_lt arms hstep
+
+/-- A callee reach lifted into its splice has all its steps below the landing
+arm. -/
+public theorem spliceReaches_below (before after : Array Value) (p : Fmir.Program)
+    (eargs : List ValId) (dsts : List ValId) (types : List Ty) (cont : Array Instr)
+    (results : List ValId) (good : Good p) {n : Nat} {bid : BlockId} {st : St}
+    {bid' : BlockId} {st' : St}
+    (r : Reaches p.arms n bid st bid' st') :
+    bid < p.arms.size → st.env.size = p.nVals →
+    ReachesBelow (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont
+        results).arms (p.arms.size + 1) n (1 + bid)
+      (Revold.Theorems.Relocate.embed before after st) (1 + bid')
+      (Revold.Theorems.Relocate.embed before after st') := by
+  induction r with
+  | zero => intro _ _; exact .zero _ _
+  | @succ k bid0 st0 d s bid1 st1 hstep r' ih =>
+    intro hbid hsize
+    have hstepB := spliceStepNext before after p eargs dsts types cont results good bid0 hbid st0
+      hsize d s hstep
+    have hd : d < p.arms.size := step_next_bound p.arms bid0 st0 d s hstep
+    have hsize' : s.env.size = p.nVals := by
+      have h := step_env_size p.arms bid0 st0 d s hstep
+      rw [h]; exact hsize
+    exact .succ (one_add_lt hbid) hstepB (ih hd hsize')
+
+/-- A callee reach that stops on a `ret` arm, lifted into its splice: the whole
+reach is bounded (all steps below the landing arm) and ends on the landing arm. -/
+public theorem spliceReaches_ret_below (before after : Array Value) (p : Fmir.Program)
+    (eargs : List ValId) (dsts : List ValId) (types : List Ty) (cont : Array Instr)
+    (results : List ValId) (good : Good p) {n : Nat} {pc : BlockId} {st : St}
+    {bid : BlockId} {callee : St}
+    (r : Reaches p.arms n pc st bid callee)
+    (initSize : st.env.size = p.nVals)
+    (vals : List Value) (mem : ByteArray)
+    (hret : Fmir.step p.arms bid callee = .ret vals mem)
+    (dstsRoom : dsts.all (· < before.size) = true) (unique : dsts.Nodup)
+    (arity : dsts.length = types.length)
+    (typed : vals.map Value.ty = types)
+    (bound : St) (hbind : Smir.bindDsts ⟨before, mem⟩ dsts vals = some bound) :
+    ∃ (next : St),
+      ReachesBelow (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont
+          results).arms (p.arms.size + 1) (n + 1) (1 + pc)
+        (Revold.Theorems.Relocate.embed before after st)
+        (p.arms.size + 1) (Revold.Theorems.Relocate.embed bound.env after next) := by
+  obtain ⟨a, next, vids, ha, tr, hr, hv, hm⟩ := step_ret_inv p.arms bid callee vals mem hret
+  have hb : bid < p.arms.size := (Array.getElem?_eq_some_iff.mp ha).1
+  have hpc : pc < p.arms.size := reach_start_lt r hb
+  have found : p.arms[bid]? = some p.arms[bid] := Array.getElem?_eq_getElem hb
+  have aeq : p.arms[bid] = a := by rw [found] at ha; injection ha
+  subst aeq
+  have roomSize : callee.env.size = p.nVals := by
+    have h := Revold.Theorems.SpliceReach.reaches_env_size p.arms r
+    rw [h]; exact initSize
+  have fits : Smir.Relocate.fits callee.env.size p.arms[bid].ops = true := by
+    rw [roomSize]; exact good.ops bid p.arms[bid] found
+  have rc := returnCase before after p eargs dsts types cont results good bid callee next
+    p.arms[bid] found fits hr roomSize vids tr dstsRoom unique arity
+  have htyped' : (vids.map (fun id => next.env[id]?.getD (.i32 0))).map Value.ty = types := by
+    rw [← hv]; exact typed
+  have hbindN : Smir.bindDsts ⟨before, next.mem⟩ dsts
+      (vids.map (fun id => next.env[id]?.getD (.i32 0))) = some bound := by
+    rw [← hm, ← hv]; exact hbind
+  have stepEq : Fmir.step
+      (emit p before.size before.size (p.arms.size + 1) eargs dsts types cont results).arms
+      (1 + bid) (Revold.Theorems.Relocate.embed before after callee) =
+      .next (p.arms.size + 1) (Revold.Theorems.Relocate.embed bound.env after next) := by
+    rw [rc]
+    simp only [htyped', hbindN, ite_true]
+  have hb2 : (1 + bid) < p.arms.size + 1 := one_add_lt hb
+  have rr := spliceReaches_below (before := before) (after := after) (p := p) (eargs := eargs)
+    (dsts := dsts) (types := types) (cont := cont) (results := results) (good := good)
+    r hpc initSize
+  exact ⟨next, ReachesBelow.snoc rr hb2 stepEq⟩
+
+open Revold.Smir
+open Revold.Theorems.Reaches
+open Revold.Theorems.SegmentChain
+open Revold.Theorems.ChainSeg
+open Revold.Theorems.ExitClosed
+
+/-- A segment's arm array and its position in the chain array agree up to the
+landing index: they agree below it, the landing arm is the same arm (same
+parameters), and both have an arm there. -/
+public theorem seg_agreeUpTo_chain (sg : Seg) (tail : List Fmir.Program) :
+    AgreeUpTo sg.program.arms (chainArms (sg.program :: tail))
+      (sg.program.arms.size - 1) := by
+  have hget : ∀ i, i < sg.program.arms.size →
+      sg.program.arms[i]? = (chainArms (sg.program :: tail))[i]? := by
+    intro i hi
+    show sg.program.arms[i]? =
+      (sg.program.arms ++ Revold.Theorems.ArmShift.shiftArms sg.program.arms.size
+        (chainArms tail))[i]?
+    rw [Array.getElem?_append_left (by omega)]
+  have hsize : chainArms (sg.program :: tail) =
+      sg.program.arms ++ Revold.Theorems.ArmShift.shiftArms sg.program.arms.size
+        (chainArms tail) := rfl
+  refine ⟨fun i hi => hget i (by omega), ?_, ?_⟩
+  · intro x y hx hy
+    have hx' : sg.program.arms[sg.program.arms.size - 1]? = some x := hx
+    have hy' : (chainArms (sg.program :: tail))[sg.program.arms.size - 1]? = some y := hy
+    have hlt : sg.program.arms.size - 1 < sg.program.arms.size := by
+      have := seg_program_size sg
+      omega
+    have heq := hget _ hlt
+    have h1 : some x = some y := by
+      rw [← hx', heq]
+      exact hy'
+    injection h1 with h
+    rw [h]
+  · constructor
+    · intro h
+      have hlt : sg.program.arms.size - 1 < sg.program.arms.size := by
+        have := seg_program_size sg
+        omega
+      rw [hget _ hlt] at h
+      exact h
+    · intro h
+      have hlt : sg.program.arms.size - 1 < sg.program.arms.size := by
+        have := seg_program_size sg
+        omega
+      rw [hget _ hlt]
+      exact h
+
+/-- A segment's interior reach lifts into the chain array. The array agrees with
+the segment below the landing index and is exit-closed there; the reach's steps
+are all below the landing index. -/
+public theorem reaches_chain_lift_below (sg : Seg) (tail : List Fmir.Program)
+    (checked : sg.site.check = true) {n : Nat} {pc : BlockId} {st : St}
+    {pc' : BlockId} {st' : St}
+    (r : ReachesBelow sg.program.arms (sg.program.arms.size - 1) n pc st pc' st') :
+    Reaches (chainArms (sg.program :: tail)) n pc st pc' st' := by
+  have hagree := seg_agreeUpTo_chain sg tail
+  have hexit := seg_exitClosed_below sg checked
+  exact (ReachesBelow.agree sg.program.arms (chainArms (sg.program :: tail))
+    (sg.program.arms.size - 1) hagree hexit r).reaches
 
 end Revold.Theorems.ExitClosed
