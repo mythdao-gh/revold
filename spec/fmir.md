@@ -244,6 +244,15 @@ chained forms agree up to the landing index), and the segment reach transfers
 program), `seg_emit_reaches` (the converse), and `reaches_chain_lift` (a head
 segment's interior reach lifts into the chain array).
 
+The driver's per-segment pieces are in place: `ExitClosed.spliceReaches_below`
+lifts a callee reach into its splice as a bounded reach (`ReachesBelow`, every
+step below the landing arm), `spliceReaches_ret_below` composes a callee reach
+that stops on a `ret` arm into a bounded reach ending *on* the landing arm,
+`ReachesBelow.snoc` appends a further step below the bound,
+`seg_agreeUpTo_chain` shows a segment's arms agree with its place in the chain
+array up to the landing index, and `reaches_chain_lift_below` lifts a segment's
+bounded interior reach into the chain array.
+
 Reaches also lift and translate: `Reaches.reaches_append_of` lifts a reach of a
 `Closed` prefix into any array with arms appended after it,
 `Reaches.reaches_shift_of` translates a reach forward along a shift (the
